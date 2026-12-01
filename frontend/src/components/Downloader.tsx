@@ -169,7 +169,8 @@ export function Downloader() {
 
   const compatible = video?.options.some((option) => option.available)
   const problemCode = status?.error?.code ?? error?.code
-  const blocked = problemCode === 'upstream_blocked' || problemCode === 'upstream_verification_required'
+  const blocked = problemCode === 'upstream_blocked' || problemCode === 'upstream_verification_required' ||
+    problemCode === 'upstream_media_denied'
   // Drives the viewfinder colour: amber at rest or working, green when the file is ready, red on a problem.
   const frame = status?.status === 'ready' || status?.status === 'saved' ? 'ready'
     : error || status?.error || ['failed', 'expired'].includes(status?.status ?? '') ? 'problem' : 'idle'

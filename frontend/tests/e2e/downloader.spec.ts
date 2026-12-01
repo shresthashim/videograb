@@ -51,6 +51,16 @@ test('saves an M4A with a single AAC track in audio-only mode', async ({ page })
   await expect(page.getByText('Download sent to your browser')).toBeVisible()
 })
 
+test('explains a rejected media transfer after successful analysis', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('textbox', { name: 'YouTube video link' }).fill('https://youtu.be/StreamDeny1')
+  await page.getByRole('button', { name: 'Analyze Video' }).click()
+  await expect(page.getByRole('heading', { name: 'Generated test footage' })).toBeVisible()
+  await page.getByRole('button', { name: 'Download MP4' }).click()
+  await expect(page.getByRole('alert')).toContainText('declined the media transfer')
+  await expect(page.getByRole('link', { name: 'See official download options' })).toBeVisible()
+})
+
 test('falls back to polling, cancels, and retries the selected quality', async ({ page }) => {
   await page.route('**/api/v1/jobs/*/events', (route) => route.abort())
   await page.goto('/')

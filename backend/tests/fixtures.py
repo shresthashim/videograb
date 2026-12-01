@@ -61,6 +61,8 @@ class FixtureProcessor(Processor):
     async def extract(self, mode, identifier, *args, report=None):
         assert mode == "download"
         quality, location, _ = args
+        if identifier == "StreamDeny1":
+            raise AppError("upstream_media_denied")
         directory = Path(location)
         if quality != "audio":
             report("downloading_video", progress=28, speed_bytes=125_000, eta_seconds=2)

@@ -21,6 +21,7 @@ ERRORS = {
     "bandwidth_limit": (429, "This service has reached its download bandwidth limit. Try again later."),
     "storage_limit": (503, "Temporary storage is busy. Try again after existing downloads finish."),
     "upstream_blocked": (502, "YouTube denied automated access from this server. Try the official options below."),
+    "upstream_media_denied": (502, "YouTube declined the media transfer for this format. Try the official options below."),
     "upstream_verification_required": (
         502, "Google requires traffic verification for automated access from this server. Try the official options below.",
     ),

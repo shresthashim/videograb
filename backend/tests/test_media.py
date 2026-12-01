@@ -93,6 +93,28 @@ def test_google_traffic_challenge_returns_a_user_facing_verification_error(monke
     assert "reason=google_traffic_challenge, redirect_host=www.google.com" in caplog.text
 
 
+@pytest.mark.parametrize(("phase", "error_code"), [
+    ("metadata", "upstream_blocked"),
+    ("downloading_video", "upstream_media_denied"),
+    ("downloading_audio", "upstream_media_denied"),
+])
+def test_job_distinguishes_metadata_recheck_from_media_denial(monkeypatch, caplog, phase, error_code):
+    processor = Processor(Settings())
+
+    async def fail(command, fallback, on_line):
+        if phase != "metadata":
+            on_line(json.dumps({"status": phase, "progress": None}).encode())
+        on_line(b'{"error":"upstream_blocked"}')
+        return 1, b""
+
+    monkeypatch.setattr(processor, "run", fail)
+    with pytest.raises(AppError) as result:
+        asyncio.run(processor.extract("download", VIDEO_ID, report=lambda stage, **values: None))
+
+    assert result.value.code == error_code
+    assert caplog.messages == [f"Video retrieval failed during download (upstream_blocked, phase={phase})"]
+
+
 @pytest.mark.parametrize(("metadata", "code"), [
     ({"live_status": "is_live"}, "live_video"), ({"live_status": "post_live"}, "live_video"),
     ({"availability": "subscriber_only"}, "authentication_required"),

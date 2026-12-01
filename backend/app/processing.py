@@ -53,9 +53,10 @@ class Processor:
         error = None
         reason = None
         redirect_host = None
+        phase = "metadata"
 
         def on_line(line):
-            nonlocal video, error, reason, redirect_host
+            nonlocal video, error, reason, redirect_host, phase
             event = json.loads(line)
             if "error" in event:
                 error = event["error"]
@@ -63,8 +64,12 @@ class Processor:
                 redirect_host = event.get("redirect_host")
             elif "video" in event:
                 video = Video.model_validate(event["video"])
-            elif report:
-                report(event.pop("status"), **event)
+            elif "status" in event:
+                stage = event.pop("status")
+                if stage in {"downloading_video", "downloading_audio"}:
+                    phase = stage
+                if report:
+                    report(stage, **event)
 
         try:
             status, _ = await self.run(self.media_command(mode, identifier, *args), "upstream_error", on_line)
@@ -76,9 +81,13 @@ class Processor:
                 detail = f", reason={reason}" if code == "upstream_destination_rejected" and reason in DestinationReason else ""
                 if detail and isinstance(redirect_host, str) and redirect_host in REDIRECT_HOST_LABELS:
                     detail += f", redirect_host={redirect_host}"
+                if mode == "download":
+                    detail += f", phase={phase}"
                 log.warning("Video retrieval failed during %s (%s%s)", mode, code, detail)
             if code == "upstream_destination_rejected" and reason == DestinationReason.GOOGLE_TRAFFIC_CHALLENGE:
                 raise AppError("upstream_verification_required")
+            if code == "upstream_blocked" and phase != "metadata":
+                raise AppError("upstream_media_denied")
             raise AppError(code)
         return video
 
