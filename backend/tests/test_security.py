@@ -77,6 +77,8 @@ def test_extractor_and_redirect_cannot_reach_other_hosts():
     ("accounts.google.com/", DestinationReason.SIGN_IN_REQUIRED, "accounts.google.com"),
     ("www.google.com/sorry/index", DestinationReason.GOOGLE_TRAFFIC_CHALLENGE, "www.google.com"),
     ("sorry.google.com/", DestinationReason.GOOGLE_TRAFFIC_CHALLENGE, "sorry.google.com"),
+    ("www.google.com/sorry-about-that", DestinationReason.UNLISTED_REDIRECT_HOST, "www.google.com"),
+    ("www.google.com.example.org/sorry/index", DestinationReason.UNLISTED_REDIRECT_HOST, "unrecognized"),
     ("www.google.com/search", DestinationReason.UNLISTED_REDIRECT_HOST, "www.google.com"),
     ("private-label.google.com/", DestinationReason.UNLISTED_REDIRECT_HOST, "*.google.com"),
     ("example.org/", DestinationReason.UNLISTED_REDIRECT_HOST, "unrecognized"),

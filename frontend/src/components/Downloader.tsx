@@ -19,7 +19,7 @@ export function Downloader() {
   const [saving, setSaving] = useState(false)
   const [job, setJob] = useState<JobKey | null>(null)
   const [status, setStatus] = useState<JobStatus | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ message: string; code?: string } | null>(null)
   const [errorField, setErrorField] = useState(false)
   const [thumbnailFailed, setThumbnailFailed] = useState(false)
   const [attemptedSave, setAttemptedSave] = useState(false)
@@ -55,7 +55,7 @@ export function Downloader() {
   function clearDownload() {
     setJob(null)
     setStatus(null)
-    setError('')
+    setError(null)
     setAttemptedSave(false)
     setConnection('')
   }
@@ -75,11 +75,15 @@ export function Downloader() {
     input.current?.focus()
   }
 
+  function showRequestError(problem: unknown) {
+    setError(problem instanceof ApiError ? problem : { message: messageFor(problem) })
+  }
+
   async function inspect() {
     if (busy) return
     clearResults()
     if (!validYouTubeUrl(url)) {
-      setError('Enter an HTTPS link to a single YouTube video.')
+      setError({ message: 'Enter an HTTPS link to a single YouTube video.' })
       setErrorField(true)
       input.current?.focus()
       return
@@ -91,7 +95,7 @@ export function Downloader() {
       setVideo(result)
       setQuality(result.options.find((option) => option.available)?.quality ?? null)
     } catch (problem) {
-      if (!signal.aborted) setError(messageFor(problem))
+      if (!signal.aborted) showRequestError(problem)
     } finally {
       if (!signal.aborted) setAnalyzing(false)
     }
@@ -108,9 +112,9 @@ export function Downloader() {
       const value = (await navigator.clipboard.readText()).trim()
       clearResults()
       if (value) setUrl(value)
-      else setError('The clipboard is empty. Copy a YouTube link and try again.')
+      else setError({ message: 'The clipboard is empty. Copy a YouTube link and try again.' })
     } catch {
-      setError('Clipboard access is unavailable. Paste the link into the field using your keyboard.')
+      setError({ message: 'Clipboard access is unavailable. Paste the link into the field using your keyboard.' })
     }
     input.current?.focus()
   }
@@ -130,7 +134,7 @@ export function Downloader() {
           setAudioOnly(false)
           input.current?.focus()
         }
-        setError(messageFor(problem))
+        showRequestError(problem)
       }
     } finally {
       if (!signal.aborted) setStarting(false)
@@ -143,29 +147,29 @@ export function Downloader() {
     try {
       setStatus(await cancelJob(job, signal))
     } catch (problem) {
-      if (!signal.aborted) setError(messageFor(problem))
+      if (!signal.aborted) showRequestError(problem)
     }
   }
 
   async function save() {
     if (!job || saving) return
     const signal = nextRequest()
-    setError('')
+    setError(null)
     setSaving(true)
     try {
       await saveFile(job, signal)
       if (!signal.aborted) setAttemptedSave(true)
     } catch (problem) {
       if (!signal.aborted) {
-        setError(messageFor(problem))
+        showRequestError(problem)
         setSaving(false)
       }
     }
   }
 
   const compatible = video?.options.some((option) => option.available)
-  const jobProblem = status?.error?.code
-  const blocked = jobProblem === 'upstream_blocked' || error.includes('automated access')
+  const problemCode = status?.error?.code ?? error?.code
+  const blocked = problemCode === 'upstream_blocked' || problemCode === 'upstream_verification_required'
   // Drives the viewfinder colour: amber at rest or working, green when the file is ready, red on a problem.
   const frame = status?.status === 'ready' || status?.status === 'saved' ? 'ready'
     : error || status?.error || ['failed', 'expired'].includes(status?.status ?? '') ? 'problem' : 'idle'
@@ -202,7 +206,7 @@ export function Downloader() {
             </button>
           </div>
           <p className="field-hint" id="url-hint">Works with regular videos, Shorts, and finished livestreams.</p>
-          {error && <p id="form-error" className="notice error" role="alert">{error}</p>}
+          {error && <p id="form-error" className="notice error" role="alert">{error.message}</p>}
         </form>
 
         {analyzing && (

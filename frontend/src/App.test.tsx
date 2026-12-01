@@ -48,6 +48,21 @@ beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('downloader interface', () => {
+  it('offers official downloads when Google requires traffic verification', async () => {
+    const fallback = apiMock()
+    vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+      if (!path.endsWith('/analyze')) return fallback(path, options)
+      return Response.json({ error: {
+        code: 'upstream_verification_required',
+        message: 'Google requires traffic verification for this request.',
+      } }, { status: 502 })
+    }))
+    render(<App />)
+    await submit()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Google requires traffic verification')
+    expect(screen.getByRole('link', { name: 'See official download options' })).toHaveAttribute('href', '#official-downloads')
+  })
+
   it('analyzes directly and selects the highest compatible quality', async () => {
     vi.stubGlobal('fetch', apiMock())
     render(<App />)

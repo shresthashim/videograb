@@ -77,6 +77,22 @@ def test_worker_logs_retrieval_failure_code_without_source_details(monkeypatch, 
     assert caplog.messages == [f"Video retrieval failed during analyze (upstream_destination_rejected{log_suffix})"]
 
 
+def test_google_traffic_challenge_returns_a_user_facing_verification_error(monkeypatch, caplog):
+    processor = Processor(Settings())
+
+    async def fail(command, fallback, on_line):
+        on_line(b'{"error":"upstream_destination_rejected","reason":"google_traffic_challenge","redirect_host":"www.google.com"}')
+        return 1, b""
+
+    monkeypatch.setattr(processor, "run", fail)
+    with pytest.raises(AppError) as result:
+        asyncio.run(processor.analyze(VIDEO_ID))
+
+    assert result.value.status == 502
+    assert result.value.code == "upstream_verification_required"
+    assert "reason=google_traffic_challenge, redirect_host=www.google.com" in caplog.text
+
+
 @pytest.mark.parametrize(("metadata", "code"), [
     ({"live_status": "is_live"}, "live_video"), ({"live_status": "post_live"}, "live_video"),
     ({"availability": "subscriber_only"}, "authentication_required"),

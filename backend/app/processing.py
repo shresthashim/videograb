@@ -77,6 +77,8 @@ class Processor:
                 if detail and isinstance(redirect_host, str) and redirect_host in REDIRECT_HOST_LABELS:
                     detail += f", redirect_host={redirect_host}"
                 log.warning("Video retrieval failed during %s (%s%s)", mode, code, detail)
+            if code == "upstream_destination_rejected" and reason == DestinationReason.GOOGLE_TRAFFIC_CHALLENGE:
+                raise AppError("upstream_verification_required")
             raise AppError(code)
         return video
 
