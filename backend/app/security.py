@@ -12,6 +12,15 @@ JOB_ID = re.compile(r"[A-Za-z0-9_-]{24}\Z")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 YOUTUBE = {"youtube.com", "www.youtube.com", "m.youtube.com"}
 THUMBNAIL = {"i.ytimg.com", "i1.ytimg.com", "i2.ytimg.com", "i3.ytimg.com", "i4.ytimg.com"}
+CONSENT_HOSTS = {"consent.youtube.com", "consent.google.com"}
+GOOGLE_FRONTENDS = {"google.com", "www.google.com", "ipv4.google.com", "ipv6.google.com"}
+REDIRECT_PROVIDER_DOMAINS = {
+    "google.com", "googleapis.com", "googlevideo.com", "gstatic.com", "youtube.com", "youtube-nocookie.com", "ytimg.com",
+}
+KNOWN_REDIRECT_HOSTS = CONSENT_HOSTS | GOOGLE_FRONTENDS | REDIRECT_PROVIDER_DOMAINS | {
+    "accounts.google.com", "sorry.google.com", "www.youtube-nocookie.com",
+}
+REDIRECT_HOST_LABELS = KNOWN_REDIRECT_HOSTS | {f"*.{domain}" for domain in REDIRECT_PROVIDER_DOMAINS} | {"unrecognized"}
 
 
 def https_url(raw: str):
@@ -51,6 +60,25 @@ def canonical(identifier: str) -> str:
     return f"https://www.youtube.com/watch?v={identifier}"
 
 
+def reject_redirect(host: str, path: str):
+    reason = DestinationReason.UNLISTED_REDIRECT_HOST
+    if host in CONSENT_HOSTS:
+        reason = DestinationReason.CONSENT_REQUIRED
+    elif host == "accounts.google.com":
+        reason = DestinationReason.SIGN_IN_REQUIRED
+    elif host == "sorry.google.com" or (
+        host in GOOGLE_FRONTENDS and (path == "/sorry" or path.startswith("/sorry/"))
+    ):
+        reason = DestinationReason.GOOGLE_TRAFFIC_CHALLENGE
+
+    # Label provider-owned subdomains without logging arbitrary host labels or URL data.
+    label = host if host in KNOWN_REDIRECT_HOSTS else next(
+        (f"*.{domain}" for domain in REDIRECT_PROVIDER_DOMAINS if host.endswith(f".{domain}")),
+        "unrecognized",
+    )
+    raise DestinationRejected(reason, redirect_host=label)
+
+
 def upstream_url(raw: str, *, media_only: bool = False, redirect: bool = False):
     try:
         url = https_url(raw)
@@ -65,11 +93,7 @@ def upstream_url(raw: str, *, media_only: bool = False, redirect: bool = False):
     )):
         return url
     if redirect:
-        if host in {"consent.youtube.com", "consent.google.com"}:
-            raise DestinationRejected(DestinationReason.CONSENT_REQUIRED)
-        if host == "accounts.google.com":
-            raise DestinationRejected(DestinationReason.SIGN_IN_REQUIRED)
-        raise DestinationRejected(DestinationReason.UNLISTED_REDIRECT_HOST)
+        reject_redirect(host, url.path)
     raise DestinationRejected(DestinationReason.UNLISTED_HOST)
 
 

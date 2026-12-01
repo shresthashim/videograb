@@ -52,11 +52,13 @@ class DestinationReason(StrEnum):
     UNLISTED_REDIRECT_HOST = "unlisted_redirect_host"
     CONSENT_REQUIRED = "consent_required"
     SIGN_IN_REQUIRED = "sign_in_required"
+    GOOGLE_TRAFFIC_CHALLENGE = "google_traffic_challenge"
     DNS_EMPTY = "dns_empty"
     DNS_NONPUBLIC_ADDRESS = "dns_nonpublic_address"
 
 
 class DestinationRejected(AppError):
-    def __init__(self, reason: DestinationReason):
+    def __init__(self, reason: DestinationReason, *, redirect_host: str | None = None):
         super().__init__("upstream_destination_rejected")
         self.reason = reason
+        self.redirect_host = redirect_host

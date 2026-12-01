@@ -9,6 +9,7 @@ from pathlib import Path
 from .config import ROOT, Settings
 from .errors import ERRORS, AppError, DestinationReason
 from .schemas import DownloadOption, Option, Video
+from .security import REDIRECT_HOST_LABELS
 
 log = logging.getLogger(__name__)
 
@@ -51,13 +52,15 @@ class Processor:
         video = None
         error = None
         reason = None
+        redirect_host = None
 
         def on_line(line):
-            nonlocal video, error, reason
+            nonlocal video, error, reason, redirect_host
             event = json.loads(line)
             if "error" in event:
                 error = event["error"]
                 reason = event.get("reason")
+                redirect_host = event.get("redirect_host")
             elif "video" in event:
                 video = Video.model_validate(event["video"])
             elif report:
@@ -71,6 +74,8 @@ class Processor:
             code = error if error in ERRORS else "upstream_error"
             if code in {"upstream_blocked", "upstream_destination_rejected", "upstream_rate_limited"}:
                 detail = f", reason={reason}" if code == "upstream_destination_rejected" and reason in DestinationReason else ""
+                if detail and isinstance(redirect_host, str) and redirect_host in REDIRECT_HOST_LABELS:
+                    detail += f", redirect_host={redirect_host}"
                 log.warning("Video retrieval failed during %s (%s%s)", mode, code, detail)
             raise AppError(code)
         return video

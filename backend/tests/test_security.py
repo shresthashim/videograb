@@ -72,18 +72,23 @@ def test_extractor_and_redirect_cannot_reach_other_hosts():
         upstream_url("https://www.youtube.com/", media_only=True)
 
 
-@pytest.mark.parametrize(("hostname", "reason"), [
-    ("consent.youtube.com", DestinationReason.CONSENT_REQUIRED),
-    ("accounts.google.com", DestinationReason.SIGN_IN_REQUIRED),
-    ("example.org", DestinationReason.UNLISTED_REDIRECT_HOST),
+@pytest.mark.parametrize(("target", "reason", "logged_host"), [
+    ("consent.youtube.com/", DestinationReason.CONSENT_REQUIRED, "consent.youtube.com"),
+    ("accounts.google.com/", DestinationReason.SIGN_IN_REQUIRED, "accounts.google.com"),
+    ("www.google.com/sorry/index", DestinationReason.GOOGLE_TRAFFIC_CHALLENGE, "www.google.com"),
+    ("sorry.google.com/", DestinationReason.GOOGLE_TRAFFIC_CHALLENGE, "sorry.google.com"),
+    ("www.google.com/search", DestinationReason.UNLISTED_REDIRECT_HOST, "www.google.com"),
+    ("private-label.google.com/", DestinationReason.UNLISTED_REDIRECT_HOST, "*.google.com"),
+    ("example.org/", DestinationReason.UNLISTED_REDIRECT_HOST, "unrecognized"),
 ])
-def test_guard_reports_redirect_reason_without_following_it(hostname, reason):
+def test_guard_reports_redirect_reason_without_following_it(target, reason, logged_host):
     with pytest.raises(DestinationRejected) as result:
         GuardedRedirect().redirect_request(
             urllib.request.Request(VIDEO_URL), None, 302, "", Message(),
-            f"https://{hostname}/?token=example",
+            f"https://{target}?token=example",
         )
     assert result.value.reason is reason
+    assert result.value.redirect_host == logged_host
     assert "example" not in result.value.message
 
 

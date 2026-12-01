@@ -240,7 +240,7 @@ def main():
             retrieve(selected, Path(directory), int(byte_limit))
             emit(video=metadata.model_dump())
     except DestinationRejected as error:
-        emit(error=error.code, reason=error.reason)
+        emit(error=error.code, reason=error.reason, redirect_host=error.redirect_host)
         sys.exit(1)
     except AppError as error:
         emit(error=error.code)

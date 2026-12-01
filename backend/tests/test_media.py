@@ -55,15 +55,18 @@ def test_extractor_remaps_upstream_failures(monkeypatch, message, code):
     assert message not in str(result.value) or message == "This video is unavailable"
 
 
-@pytest.mark.parametrize(("reason", "log_suffix"), [
-    ("consent_required", ", reason=consent_required"),
-    ("https://youtube.com/watch?v=DemoVideo01", ""),
+@pytest.mark.parametrize(("reason", "redirect_host", "log_suffix"), [
+    ("consent_required", "consent.youtube.com", ", reason=consent_required, redirect_host=consent.youtube.com"),
+    ("unlisted_redirect_host", "private-label.google.com", ", reason=unlisted_redirect_host"),
+    ("https://youtube.com/watch?v=DemoVideo01", "unrecognized", ""),
 ])
-def test_worker_logs_retrieval_failure_code_without_source_details(monkeypatch, caplog, reason, log_suffix):
+def test_worker_logs_retrieval_failure_code_without_source_details(monkeypatch, caplog, reason, redirect_host, log_suffix):
     processor = Processor(Settings())
 
     async def fail(command, fallback, on_line):
-        on_line(json.dumps({"error": "upstream_destination_rejected", "reason": reason}).encode())
+        on_line(json.dumps({
+            "error": "upstream_destination_rejected", "reason": reason, "redirect_host": redirect_host,
+        }).encode())
         return 1, b""
 
     monkeypatch.setattr(processor, "run", fail)
