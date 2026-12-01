@@ -1,3 +1,6 @@
+from enum import StrEnum
+
+
 ERRORS = {
     "invalid_url": (422, "Enter an HTTPS link to a single YouTube video."),
     "invalid_request": (422, "Check the submitted video and quality."),
@@ -41,3 +44,19 @@ class AppError(Exception):
 
     def detail(self) -> dict[str, str]:
         return {"code": self.code, "message": self.message}
+
+
+class DestinationReason(StrEnum):
+    INVALID_HTTPS_URL = "invalid_https_url"
+    UNLISTED_HOST = "unlisted_host"
+    UNLISTED_REDIRECT_HOST = "unlisted_redirect_host"
+    CONSENT_REQUIRED = "consent_required"
+    SIGN_IN_REQUIRED = "sign_in_required"
+    DNS_EMPTY = "dns_empty"
+    DNS_NONPUBLIC_ADDRESS = "dns_nonpublic_address"
+
+
+class DestinationRejected(AppError):
+    def __init__(self, reason: DestinationReason):
+        super().__init__("upstream_destination_rejected")
+        self.reason = reason

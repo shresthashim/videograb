@@ -55,11 +55,15 @@ def test_extractor_remaps_upstream_failures(monkeypatch, message, code):
     assert message not in str(result.value) or message == "This video is unavailable"
 
 
-def test_worker_logs_retrieval_failure_code_without_source_details(monkeypatch, caplog):
+@pytest.mark.parametrize(("reason", "log_suffix"), [
+    ("consent_required", ", reason=consent_required"),
+    ("https://youtube.com/watch?v=DemoVideo01", ""),
+])
+def test_worker_logs_retrieval_failure_code_without_source_details(monkeypatch, caplog, reason, log_suffix):
     processor = Processor(Settings())
 
     async def fail(command, fallback, on_line):
-        on_line(b'{"error":"upstream_destination_rejected"}')
+        on_line(json.dumps({"error": "upstream_destination_rejected", "reason": reason}).encode())
         return 1, b""
 
     monkeypatch.setattr(processor, "run", fail)
@@ -67,7 +71,7 @@ def test_worker_logs_retrieval_failure_code_without_source_details(monkeypatch, 
         asyncio.run(processor.analyze(VIDEO_ID))
 
     assert result.value.code == "upstream_destination_rejected"
-    assert caplog.messages == ["Video retrieval failed during analyze (upstream_destination_rejected)"]
+    assert caplog.messages == [f"Video retrieval failed during analyze (upstream_destination_rejected{log_suffix})"]
 
 
 @pytest.mark.parametrize(("metadata", "code"), [

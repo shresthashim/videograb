@@ -4,7 +4,7 @@ import socket
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
-from .errors import AppError
+from .errors import AppError, DestinationReason, DestinationRejected
 from .schemas import DownloadQuality
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
@@ -51,31 +51,40 @@ def canonical(identifier: str) -> str:
     return f"https://www.youtube.com/watch?v={identifier}"
 
 
-def upstream_url(raw: str, *, media_only: bool = False):
+def upstream_url(raw: str, *, media_only: bool = False, redirect: bool = False):
     try:
         url = https_url(raw)
-        host = url.hostname
-        media = host.endswith(".googlevideo.com")
-        if media or (not media_only and (
-            host in YOUTUBE or host in THUMBNAIL
-            or host in {"music.youtube.com", "youtu.be", "youtubei.googleapis.com", "jnn-pa.googleapis.com"}
-        )):
-            return url
     except (ValueError, TypeError):
-        pass
-    raise AppError("upstream_destination_rejected")
+        raise DestinationRejected(DestinationReason.INVALID_HTTPS_URL) from None
+
+    host = url.hostname
+    media = host.endswith(".googlevideo.com")
+    if media or (not media_only and (
+        host in YOUTUBE or host in THUMBNAIL
+        or host in {"music.youtube.com", "youtu.be", "youtubei.googleapis.com", "jnn-pa.googleapis.com"}
+    )):
+        return url
+    if redirect:
+        if host in {"consent.youtube.com", "consent.google.com"}:
+            raise DestinationRejected(DestinationReason.CONSENT_REQUIRED)
+        if host == "accounts.google.com":
+            raise DestinationRejected(DestinationReason.SIGN_IN_REQUIRED)
+        raise DestinationRejected(DestinationReason.UNLISTED_REDIRECT_HOST)
+    raise DestinationRejected(DestinationReason.UNLISTED_HOST)
 
 
 def guarded_connection(address, timeout=None, source_address=None):
     host, port = address
     records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    if not records or any(
+    if not records:
+        raise DestinationRejected(DestinationReason.DNS_EMPTY)
+    if any(
         not (ip := ipaddress.ip_address(record[4][0])).is_global or ip.is_multicast
         or getattr(ip, "ipv4_mapped", None) is not None or ip.is_reserved
         or (ip.version == 6 and (ip.sixtofour or ip.teredo))
         for record in records
     ):
-        raise AppError("upstream_destination_rejected")
+        raise DestinationRejected(DestinationReason.DNS_NONPUBLIC_ADDRESS)
     for family, kind, protocol, _, sockaddr in records:
         sock = socket.socket(family, kind, protocol)
         try:

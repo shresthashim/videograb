@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from .config import ROOT, Settings
-from .errors import ERRORS, AppError
+from .errors import ERRORS, AppError, DestinationReason
 from .schemas import DownloadOption, Option, Video
 
 log = logging.getLogger(__name__)
@@ -50,12 +50,14 @@ class Processor:
     async def extract(self, mode: str, identifier: str, *args: str, report=None) -> Video:
         video = None
         error = None
+        reason = None
 
         def on_line(line):
-            nonlocal video, error
+            nonlocal video, error, reason
             event = json.loads(line)
             if "error" in event:
                 error = event["error"]
+                reason = event.get("reason")
             elif "video" in event:
                 video = Video.model_validate(event["video"])
             elif report:
@@ -68,7 +70,8 @@ class Processor:
         if status or video is None:
             code = error if error in ERRORS else "upstream_error"
             if code in {"upstream_blocked", "upstream_destination_rejected", "upstream_rate_limited"}:
-                log.warning("Video retrieval failed during %s (%s)", mode, code)
+                detail = f", reason={reason}" if code == "upstream_destination_rejected" and reason in DestinationReason else ""
+                log.warning("Video retrieval failed during %s (%s%s)", mode, code, detail)
             raise AppError(code)
         return video
 

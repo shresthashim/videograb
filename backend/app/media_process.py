@@ -20,7 +20,7 @@ from yt_dlp.networking.exceptions import HTTPError, RequestError
 from yt_dlp.utils import DownloadError
 
 from .config import Settings
-from .errors import AppError
+from .errors import AppError, DestinationReason, DestinationRejected
 from .media import Selection, Source, inspect_formats
 from .security import canonical, guarded_connection, upstream_url
 
@@ -33,7 +33,7 @@ class GuardedHTTPS(http.client.HTTPSConnection):
 
 class GuardedHTTPHandler(HTTPHandler):
     def http_open(self, req):
-        raise AppError("upstream_destination_rejected")
+        raise DestinationRejected(DestinationReason.INVALID_HTTPS_URL)
 
     def https_open(self, req):
         upstream_url(req.full_url)
@@ -42,7 +42,7 @@ class GuardedHTTPHandler(HTTPHandler):
 
 class GuardedRedirect(RedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        upstream_url(newurl)
+        upstream_url(newurl, redirect=True)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -146,9 +146,8 @@ def emit(**message):
 
 
 def open_media(source: Source):
-    current = source.url
+    url = upstream_url(source.url, media_only=True)
     for _ in range(5):
-        url = upstream_url(current, media_only=True)
         connection = GuardedHTTPS(url.hostname, timeout=12)
         try:
             target = url.path or "/"
@@ -162,7 +161,7 @@ def open_media(source: Source):
             if response.status not in {301, 302, 303, 307, 308} or not location:
                 code = {403: "upstream_blocked", 429: "upstream_rate_limited"}.get(response.status, "upstream_error")
                 raise AppError(code)
-            current = urljoin(current, location)
+            url = upstream_url(urljoin(url.geturl(), location), media_only=True, redirect=True)
         except BaseException:
             connection.close()
             raise
@@ -240,6 +239,9 @@ def main():
                 raise AppError("audio_unavailable" if quality == "audio" else "resolution_unavailable")
             retrieve(selected, Path(directory), int(byte_limit))
             emit(video=metadata.model_dump())
+    except DestinationRejected as error:
+        emit(error=error.code, reason=error.reason)
+        sys.exit(1)
     except AppError as error:
         emit(error=error.code)
         sys.exit(1)

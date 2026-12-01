@@ -5,7 +5,7 @@ from email.message import Message
 import pytest
 from yt_dlp.networking import Request
 
-from backend.app.errors import AppError
+from backend.app.errors import AppError, DestinationReason, DestinationRejected
 from backend.app.media_process import GuardedRedirect, GuardedYoutubeDL
 from backend.app.security import attachment_name, guarded_connection, upstream_url, youtube_video
 
@@ -39,9 +39,10 @@ def test_non_video_or_malicious_input(url):
 @pytest.mark.parametrize("host", ["127.0.0.1", "169.254.169.254", "192.168.0.5", "::1", "::ffff:8.8.8.8", "ff02::1"])
 def test_dns_guard_blocks_nonpublic_resolution(monkeypatch, host):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_, **__: [(0, 0, 0, "", (host, 443))])
-    with pytest.raises(AppError) as result:
+    with pytest.raises(DestinationRejected) as result:
         guarded_connection(("www.youtube.com", 443))
     assert result.value.code == "upstream_destination_rejected"
+    assert result.value.reason is DestinationReason.DNS_NONPUBLIC_ADDRESS
 
 
 def test_socket_uses_same_validated_record(monkeypatch):
@@ -69,6 +70,21 @@ def test_extractor_and_redirect_cannot_reach_other_hosts():
     assert upstream_url("https://a.googlevideo.com/videoplayback?x=1", media_only=True).hostname == "a.googlevideo.com"
     with pytest.raises(AppError):
         upstream_url("https://www.youtube.com/", media_only=True)
+
+
+@pytest.mark.parametrize(("hostname", "reason"), [
+    ("consent.youtube.com", DestinationReason.CONSENT_REQUIRED),
+    ("accounts.google.com", DestinationReason.SIGN_IN_REQUIRED),
+    ("example.org", DestinationReason.UNLISTED_REDIRECT_HOST),
+])
+def test_guard_reports_redirect_reason_without_following_it(hostname, reason):
+    with pytest.raises(DestinationRejected) as result:
+        GuardedRedirect().redirect_request(
+            urllib.request.Request(VIDEO_URL), None, 302, "", Message(),
+            f"https://{hostname}/?token=example",
+        )
+    assert result.value.reason is reason
+    assert "example" not in result.value.message
 
 
 def test_attachment_name():
