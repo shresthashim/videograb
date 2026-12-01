@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: videograb
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    maxShutdownDelaySeconds: 20
+    envVars:
+      - key: VIDEOGRAB_TRUST_RENDER_INGRESS
+        value: "true"
+      - key: VIDEOGRAB_TEMP_DIR
+        value: /var/tmp/videograb
+      - key: VIDEOGRAB_MAX_DURATION_SECONDS
+        value: "900"
+      - key: VIDEOGRAB_MAX_FILE_BYTES
+        value: "150000000"
+      - key: VIDEOGRAB_CONCURRENT_JOBS
+        value: "1"
+      - key: VIDEOGRAB_WAITING_JOBS
+        value: "3"
+      - key: VIDEOGRAB_DOWNLOADS_PER_HOUR
+        value: "5"
+      - key: VIDEOGRAB_ANALYSES_PER_HOUR
+        value: "20"
+      - key: VIDEOGRAB_CONCURRENT_ANALYSES
+        value: "1"
+      - key: VIDEOGRAB_ANALYSIS_TIMEOUT_SECONDS
+        value: "45"
+      - key: VIDEOGRAB_JOB_TIMEOUT_SECONDS
+        value: "300"
+      - key: VIDEOGRAB_RETENTION_SECONDS
+        value: "600"
+      - key: VIDEOGRAB_METADATA_TTL_SECONDS
+        value: "600"
+      - key: VIDEOGRAB_TEMP_BUDGET_BYTES
+        value: "750000000"
+      - key: VIDEOGRAB_MAX_RESOLUTION
+        value: "1080"
+      - key: VIDEOGRAB_BANDWIDTH_BYTES_PER_DAY
+        value: "150000000"
+      - key: VIDEOGRAB_REQUEST_BODY_BYTES
+        value: "4096"

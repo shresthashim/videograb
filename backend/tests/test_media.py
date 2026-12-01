@@ -1,0 +1,182 @@
+import asyncio
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from yt_dlp.extractor.youtube import YoutubeIE
+from yt_dlp.utils import DownloadError
+
+from backend.app.config import Settings
+from backend.app.errors import AppError
+from backend.app.media import Source, inspect_formats
+from backend.app.media_process import extract, fetch, open_media
+from backend.app.processing import Processor
+
+from .fixtures import VIDEO_ID, raw_metadata
+
+
+def test_real_extractor_interface_with_mocked_upstream(monkeypatch):
+    visited = []
+
+    def upstream(_, url):
+        visited.append(url)
+        return raw_metadata()
+
+    monkeypatch.setattr(YoutubeIE, "_real_extract", upstream)
+    metadata, choices = extract(VIDEO_ID, Settings())
+    assert visited == [f"https://www.youtube.com/watch?v={VIDEO_ID}"]
+    assert metadata.title == "Generated test footage"
+    assert metadata.available_resolutions == [1080, 720, 480]
+    assert choices[1080].audio.url.endswith("/audio")
+    assert choices[720].audio is None
+    assert not metadata.options[2].available
+    assert "H.264" in metadata.options[2].reason
+
+
+@pytest.mark.parametrize(("message", "code"), [
+    ("Sign in to confirm you’re not a bot", "upstream_blocked"),
+    ("HTTP Error 429", "upstream_rate_limited"),
+    ("This video is private", "authentication_required"),
+    ("This video is unavailable", "video_unavailable"),
+    ("DRM protected", "restricted_video"),
+])
+def test_extractor_remaps_upstream_failures(monkeypatch, message, code):
+    def fail(*_):
+        raise DownloadError(message)
+
+    monkeypatch.setattr(YoutubeIE, "_real_extract", fail)
+    with pytest.raises(AppError) as result:
+        extract(VIDEO_ID, Settings())
+    assert result.value.code == code
+    assert message not in str(result.value) or message == "This video is unavailable"
+
+
+@pytest.mark.parametrize(("metadata", "code"), [
+    ({"live_status": "is_live"}, "live_video"), ({"live_status": "post_live"}, "live_video"),
+    ({"availability": "subscriber_only"}, "authentication_required"),
+    ({"age_limit": 18}, "authentication_required"),
+    ({"has_drm": True}, "restricted_video"),
+    ({"duration": 901}, "duration_limit"),
+])
+def test_restricted_metadata(metadata, code):
+    with pytest.raises(AppError) as result:
+        inspect_formats(raw_metadata() | metadata, VIDEO_ID, Settings())
+    assert result.value.code == code
+
+
+def test_exact_quality_size_and_orientation():
+    raw = raw_metadata()
+    raw["formats"][0].update({"width": 1080, "height": 1920})
+    video, options = inspect_formats(raw, VIDEO_ID, Settings())
+    assert options[1080].option.height == 1920
+    assert options[1080].option.estimated_bytes == 35000
+    assert not video.completed_live
+    capped, options = inspect_formats(raw | {"live_status": "was_live"}, VIDEO_ID, Settings(max_resolution=720))
+    assert capped.completed_live and 1080 not in options
+    capped, options = inspect_formats(raw, VIDEO_ID, Settings(max_file_bytes=34_000))
+    assert capped.options[0].reason == "Over the estimated file size limit."
+    assert set(options) == {720}
+    raw["formats"][0].update({"width": 1280, "height": 720})
+    assert 1080 not in inspect_formats(raw, VIDEO_ID, Settings())[1]
+
+
+def test_media_redirect_revalidates_location(monkeypatch):
+    from backend.app import media_process
+
+    calls = []
+
+    class RedirectResponse:
+        status = 302
+
+        def getheader(self, name):
+            assert name == "Location"
+            return "https://169.254.169.254/"
+
+    class FakeHTTPS:
+        def __init__(self, host, timeout):
+            calls.append(host)
+
+        def request(self, *_args, **_kwargs):
+            pass
+
+        def getresponse(self):
+            return RedirectResponse()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(media_process, "GuardedHTTPS", FakeHTTPS)
+    with pytest.raises(AppError) as error:
+        open_media(Source("https://unit.googlevideo.com/file", "Test", None))
+    assert error.value.code == "upstream_blocked"
+    assert calls == ["unit.googlevideo.com"]
+
+
+def test_download_enforces_actual_bytes_without_content_length(monkeypatch, tmp_path: Path):
+    from backend.app import media_process
+
+    class Stream:
+        def __init__(self):
+            self.data = iter((b"a" * 1024, b"a" * 1024))
+
+        def getheader(self, _, default):
+            return default
+
+        def read(self, _):
+            return next(self.data, b"")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(media_process, "open_media", lambda _: (Stream(), Stream()))
+    destination = tmp_path / "video.mp4"
+    with pytest.raises(AppError) as error:
+        fetch(Source("https://unit.googlevideo.com/file", "Test", None), destination, 1500, "downloading_video", 0, 90)
+    assert error.value.code == "file_too_large"
+    assert destination.stat().st_size == 1024
+
+
+def test_ffmpeg_stream_copy_ffprobe_quality_and_audio(generated_media, tmp_path):
+    settings = Settings()
+    _, options = inspect_formats(raw_metadata(), VIDEO_ID, settings)
+    processor = Processor(settings)
+    seen = []
+    shutil.copyfile(generated_media / "1080.mp4", tmp_path / "video.mp4")
+    shutil.copyfile(generated_media / "audio.m4a", tmp_path / "audio.m4a")
+    output, summary = asyncio.run(processor.merge_and_verify(tmp_path, options[1080].option, 1.5, seen.append))
+    assert seen == ["verifying"]
+    assert summary == {"width": 1920, "height": 1080, "bytes": output.stat().st_size}
+    assert [entry.name for entry in tmp_path.iterdir()] == ["output.mp4"]
+    report = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_streams", "-of", "json", str(output),
+    ]))
+    assert [(stream["codec_type"], stream["codec_name"]) for stream in report["streams"]] == [
+        ("video", "h264"), ("audio", "aac"),
+    ]
+    assert report["streams"][0]["avg_frame_rate"] == "24/1"
+    assert output.read_bytes().index(b"moov") < output.read_bytes().index(b"mdat")
+
+
+@pytest.mark.parametrize("audio", [True, False])
+def test_verifier_rejects_downgraded_or_silent_output(generated_media, tmp_path, audio):
+    settings = Settings()
+    _, options = inspect_formats(raw_metadata(), VIDEO_ID, settings)
+    shutil.copyfile(generated_media / ("720.mp4" if audio else "1080.mp4"), tmp_path / "video.mp4")
+    if audio:
+        shutil.copyfile(generated_media / "audio.m4a", tmp_path / "audio.m4a")
+    with pytest.raises(AppError) as error:
+        asyncio.run(Processor(settings).merge_and_verify(tmp_path, options[1080].option, 1.5, lambda _: None))
+    assert error.value.code == "processing_failed"
+
+
+def test_process_timeout_stops_subprocess():
+    from sys import executable
+
+    async def run():
+        async with asyncio.timeout(0.15):
+            await Processor(Settings()).run([executable, "-c", "import time; time.sleep(20)"], "processing_failed")
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(run())

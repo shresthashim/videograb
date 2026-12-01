@@ -1,0 +1,41 @@
+ERRORS = {
+    "invalid_url": (422, "Enter an HTTPS link to a single YouTube video."),
+    "invalid_request": (422, "Check the submitted video and quality."),
+    "body_too_large": (413, "The request is too large."),
+    "same_origin_required": (403, "Open VideoGrab directly to use the downloader."),
+    "video_unavailable": (404, "YouTube says this video is unavailable. Check the link."),
+    "authentication_required": (403, "This video requires an account or is access restricted."),
+    "restricted_video": (403, "This video is restricted or protected and cannot be downloaded here."),
+    "live_video": (422, "Try again after the live stream has ended and YouTube has processed it."),
+    "resolution_unavailable": (422, "Choose an available resolution from the analysis and try again."),
+    "unsupported_codec": (422, "This video does not offer compatible H.264 video and AAC audio for MP4."),
+    "file_too_large": (422, "The video exceeds the file size limit. Try a lower quality."),
+    "duration_limit": (422, "This video exceeds the duration limit. Try a shorter video."),
+    "rate_limited": (429, "Too many attempts. Please try again later."),
+    "analysis_busy": (429, "The analyzer is busy. Please try again in a moment."),
+    "queue_full": (429, "The download queue is full. Please try again in a moment."),
+    "bandwidth_limit": (429, "This service has reached its download bandwidth limit. Try again later."),
+    "storage_limit": (503, "Temporary storage is busy. Try again after existing downloads finish."),
+    "upstream_blocked": (502, "YouTube denied automated access from this server. Try the official options below."),
+    "upstream_rate_limited": (502, "YouTube is limiting requests from this server. Try again later."),
+    "upstream_error": (502, "YouTube could not be reached or the transfer was interrupted. Try again."),
+    "processing_failed": (500, "The MP4 could not be prepared or verified. Try another available quality."),
+    "processing_timeout": (504, "Processing took too long. Try a shorter video or a lower quality."),
+    "analysis_required": (409, "The analysis expired or the server restarted. Analyze the video again."),
+    "job_missing": (404, "This download is unavailable. It may have expired or the server may have restarted."),
+    "download_expired": (410, "This file expired or was already saved. Prepare a new download."),
+    "download_not_ready": (409, "The file is still being prepared or is already being transferred."),
+    "service_unavailable": (503, "Video processing is temporarily unavailable."),
+    "internal_error": (500, "Something went wrong. Please try again."),
+}
+
+
+class AppError(Exception):
+    def __init__(self, code: str, retry_after: int | None = None):
+        self.code = code
+        self.status, self.message = ERRORS[code]
+        self.retry_after = retry_after
+        super().__init__(self.message)
+
+    def detail(self) -> dict[str, str]:
+        return {"code": self.code, "message": self.message}
