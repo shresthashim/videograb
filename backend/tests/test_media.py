@@ -180,6 +180,9 @@ def test_media_redirect_revalidates_location(monkeypatch):
             assert name == "Location"
             return "https://169.254.169.254/"
 
+        def close(self):
+            pass
+
     class FakeHTTPS:
         def __init__(self, host, timeout):
             calls.append(host)
@@ -204,6 +207,8 @@ def test_download_enforces_actual_bytes_without_content_length(monkeypatch, tmp_
     from backend.app import media_process
 
     class Stream:
+        status = 200
+
         def __init__(self):
             self.data = iter((b"a" * 1024, b"a" * 1024))
 
@@ -216,12 +221,98 @@ def test_download_enforces_actual_bytes_without_content_length(monkeypatch, tmp_
         def close(self):
             pass
 
-    monkeypatch.setattr(media_process, "open_media", lambda _: (Stream(), Stream()))
+    monkeypatch.setattr(media_process, "open_media", lambda *_: (Stream(), Stream()))
     destination = tmp_path / "video.mp4"
     with pytest.raises(AppError) as error:
         fetch(Source("https://unit.googlevideo.com/file", "Test", None), destination, 1500, "downloading_video", 0, 90)
     assert error.value.code == "file_too_large"
     assert destination.stat().st_size == 1024
+
+
+@pytest.mark.parametrize(("second_status", "second_start", "expected"), [
+    (206, 4, b"abcdefghij"),
+    (206, 3, "upstream_error"),
+    (200, 4, "upstream_error"),
+])
+def test_chunked_transfer_validates_and_joins_ranges(monkeypatch, tmp_path, second_status, second_start, expected):
+    from io import BytesIO
+
+    requests = []
+
+    class Response(BytesIO):
+        def __init__(self, start, end, status):
+            body = b"abcdefghij"[start:end + 1]
+            super().__init__(body)
+            self.status = status
+            self.headers = {
+                "Content-Range": f"bytes {start}-{end}/10",
+                "Content-Length": str(len(body)),
+            }
+
+        def getheader(self, name, default=None):
+            return self.headers.get(name, default)
+
+    class Connection(BytesIO):
+        def __init__(self, host, timeout):
+            super().__init__()
+
+        def request(self, method, path, headers):
+            requests.append(headers["Range"])
+
+        def getresponse(self):
+            return {
+                "bytes=0-3": lambda: Response(0, 3, 206),
+                "bytes=4-7": lambda: Response(second_start, 7, second_status),
+                "bytes=8-9": lambda: Response(8, 9, 206),
+            }[requests[-1]]()
+
+    monkeypatch.setattr("backend.app.media_process.GuardedHTTPS", Connection)
+    destination = tmp_path / "video.mp4"
+    source = Source("https://unit.googlevideo.com/file", "Test", None, chunk_size=4)
+    if isinstance(expected, bytes):
+        assert fetch(source, destination, 10, "downloading_video", 0, 90) == 10
+        assert destination.read_bytes() == expected
+        assert requests == ["bytes=0-3", "bytes=4-7", "bytes=8-9"]
+    else:
+        with pytest.raises(AppError) as error:
+            fetch(source, destination, 10, "downloading_video", 0, 90)
+        assert error.value.code == expected
+        assert destination.read_bytes() == b"abcd"
+
+
+def test_download_waits_for_the_selected_stream_to_be_available(monkeypatch, tmp_path):
+    from io import BytesIO
+
+    from backend.app import media_process
+
+    raw = raw_metadata()
+    raw["formats"][1]["available_at"] = 1_000_004.5
+    _, choices = inspect_formats(raw, VIDEO_ID, Settings())
+    current_time = 1_000_000.0
+    calls = []
+
+    def sleep(seconds):
+        nonlocal current_time
+        calls.append(("wait", seconds))
+        current_time += seconds
+
+    class Response(BytesIO):
+        status = 200
+
+        def getheader(self, name, default):
+            return default
+
+    def open_media(*_):
+        calls.append(("request", current_time))
+        return BytesIO(), Response(b"test")
+
+    monkeypatch.setattr(media_process.time, "time", lambda: current_time)
+    monkeypatch.setattr(media_process.time, "sleep", sleep)
+    monkeypatch.setattr(media_process, "open_media", open_media)
+    output = tmp_path / "video.mp4"
+    assert fetch(choices[720].video, output, 10, "downloading_video", 0, 90) == 4
+    assert calls == [("wait", 4.5), ("request", 1_000_004.5)]
+    assert output.read_bytes() == b"test"
 
 
 def test_ffmpeg_stream_copy_ffprobe_quality_and_audio(generated_media, tmp_path):

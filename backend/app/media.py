@@ -12,6 +12,9 @@ class Source:
     url: str
     user_agent: str
     size: int | None
+    chunk_size: int | None = None
+    headers: tuple[tuple[str, str], ...] = ()
+    available_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -54,11 +57,22 @@ def aac(value: str) -> bool:
 
 
 def source(fmt: dict, duration: float) -> Source:
-    headers = fmt.get("http_headers") or {}
-    ua = text(headers.get("User-Agent"), "Mozilla/5.0", 256) if isinstance(headers, dict) else "Mozilla/5.0"
-    if not ua.isascii():
-        ua = "Mozilla/5.0"
-    return Source(fmt["url"], ua, size(fmt, duration))
+    headers = fmt.get("http_headers")
+    headers = headers if isinstance(headers, dict) else {}
+    safe_headers = {
+        name.lower(): value for name, raw in headers.items()
+        if isinstance(name, str) and name.lower() in {"user-agent", "accept", "accept-language", "sec-fetch-mode"}
+        and (value := text(raw, "", 256)) and all(32 <= ord(char) < 127 for char in value)
+    }
+    user_agent = safe_headers.pop("user-agent", "Mozilla/5.0")
+    options = fmt.get("downloader_options")
+    chunk_size = options.get("http_chunk_size") if isinstance(options, dict) else None
+    if type(chunk_size) is not int or chunk_size <= 0:
+        chunk_size = None
+    return Source(
+        fmt["url"], user_agent, size(fmt, duration), chunk_size, tuple(safe_headers.items()),
+        available_at=number(fmt.get("available_at")),
+    )
 
 
 def quality_of(fmt: dict) -> int | None:

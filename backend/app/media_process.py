@@ -4,11 +4,13 @@ import functools
 import http.client
 import json
 import os
+import re
 import resource
 import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -145,19 +147,25 @@ def emit(**message):
     print(json.dumps(message, ensure_ascii=True, separators=(",", ":")), flush=True)
 
 
-def open_media(source: Source):
+def open_media(source: Source, requested_range: tuple[int, int] | None = None):
     url = upstream_url(source.url, media_only=True)
+    headers = {**dict(source.headers), "User-Agent": source.user_agent, "Accept-Encoding": "identity",
+               "Connection": "close"}
+    if requested_range is not None:
+        start, end = requested_range
+        headers["Range"] = f"bytes={start}-{end}"
     for _ in range(5):
         connection = GuardedHTTPS(url.hostname, timeout=12)
         try:
             target = url.path or "/"
             if url.query:
                 target += "?" + url.query
-            connection.request("GET", target, headers={"User-Agent": source.user_agent, "Accept-Encoding": "identity"})
+            connection.request("GET", target, headers=headers)
             response = connection.getresponse()
-            if response.status == 200:
+            if response.status == 200 or (requested_range is not None and response.status == 206):
                 return connection, response
-            location = response.getheader("Location")
+            with closing(response):
+                location = response.getheader("Location")
             if response.status not in {301, 302, 303, 307, 308} or not location:
                 code = {403: "upstream_blocked", 429: "upstream_rate_limited"}.get(response.status, "upstream_error")
                 raise AppError(code)
@@ -169,38 +177,76 @@ def open_media(source: Source):
     raise AppError("upstream_error")
 
 
+def response_extent(response, requested_range: tuple[int, int] | None) -> tuple[int | None, int | None]:
+    content_type = response.getheader("Content-Type", "").lower()
+    if content_type and not content_type.startswith(("video/", "audio/", "application/octet-stream")):
+        raise AppError("upstream_error")
+    length = response.getheader("Content-Length", "")
+    length = int(length) if re.fullmatch(r"[0-9]{1,15}", length) else None
+    if response.status == 200:
+        if requested_range is not None and requested_range[0] != 0:
+            raise AppError("upstream_error")
+        return length, length
+
+    match = re.fullmatch(r"bytes ([0-9]{1,15})-([0-9]{1,15})/([0-9]{1,15})",
+                         response.getheader("Content-Range", ""))
+    if not match or requested_range is None:
+        raise AppError("upstream_error")
+    start, end, total = map(int, match.groups())
+    span = end - start + 1
+    if start != requested_range[0] or end < start or end != min(requested_range[1], total - 1):
+        raise AppError("upstream_error")
+    if length is not None and length != span:
+        raise AppError("upstream_error")
+    return total, span
+
+
 def fetch(source: Source, destination: Path, limit: int, stage: str, base: int, weight: int) -> int:
     emit(status=stage, progress=None)
-    connection, response = open_media(source)
-    try:
-        content_type = response.getheader("Content-Type", "").lower()
-        if content_type and not content_type.startswith(("video/", "audio/", "application/octet-stream")):
-            raise AppError("upstream_error")
-        length_header = response.getheader("Content-Length", "")
-        total = int(length_header) if length_header.isascii() and length_header.isdigit() and len(length_header) < 16 else None
-        if total is not None and total > limit:
-            raise AppError("file_too_large")
-        received = 0
-        started = last = time.monotonic()
-        with destination.open("xb") as stream:
-            while chunk := response.read(128 * 1024):
-                received += len(chunk)
-                if received > limit:
+    if source.available_at is not None:
+        # The job deadline covers the provider's wait and the transfer.
+        while (remaining := source.available_at - time.time()) > 0:
+            time.sleep(min(remaining, 60))
+    received = 0
+    total = None
+    started = last = time.monotonic()
+    with destination.open("xb") as stream:
+        while True:
+            requested_range = None
+            if source.chunk_size is not None:
+                end = received + source.chunk_size - 1
+                end = min(end, (total if total is not None else limit) - 1)
+                if end < received:
                     raise AppError("file_too_large")
-                stream.write(chunk)
-                now = time.monotonic()
-                if now - last >= 0.5:
-                    speed = received / (now - started)
-                    emit(status=stage, progress=min(90, base + int(weight * received / total)) if total else None,
-                         speed_bytes=int(speed), eta_seconds=int(max(0, total - received) / speed) if total else None)
-                    last = now
-        if received == 0 or (total is not None and received != total):
-            raise AppError("upstream_error")
-        emit(status=stage, progress=base + weight)
-        return received
-    finally:
-        response.close()
-        connection.close()
+                requested_range = (received, end)
+            connection, response = open_media(source, requested_range)
+            with closing(connection), closing(response):
+                resource_size, length = response_extent(response, requested_range)
+                if resource_size is not None and resource_size > limit:
+                    raise AppError("file_too_large")
+                if total is not None and resource_size != total:
+                    raise AppError("upstream_error")
+                total = resource_size
+                offset = received
+                while chunk := response.read(128 * 1024):
+                    received += len(chunk)
+                    if received > limit:
+                        raise AppError("file_too_large")
+                    if length is not None and received - offset > length:
+                        raise AppError("upstream_error")
+                    stream.write(chunk)
+                    now = time.monotonic()
+                    if now - last >= 0.5:
+                        speed = received / (now - started)
+                        emit(status=stage, progress=min(90, base + int(weight * received / total)) if total else None,
+                             speed_bytes=int(speed), eta_seconds=int(max(0, total - received) / speed) if total else None)
+                        last = now
+                if received == offset or (length is not None and received - offset != length):
+                    raise AppError("upstream_error")
+                if response.status == 200 or received == total:
+                    break
+    emit(status=stage, progress=base + weight)
+    return received
 
 
 def retrieve(selected: Selection, directory: Path, limit: int):
