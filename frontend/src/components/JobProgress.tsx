@@ -17,6 +17,15 @@ const labels: Record<Stage, string> = {
   saved: 'Download sent to your browser',
 }
 
+/** The server pipeline in order, shown as a track so people can see how far along the file is. */
+const pipeline: { stage: Stage; label: string }[] = [
+  { stage: 'queued', label: 'Queue' },
+  { stage: 'downloading_video', label: 'Video' },
+  { stage: 'downloading_audio', label: 'Audio' },
+  { stage: 'merging', label: 'Merge' },
+  { stage: 'verifying', label: 'Verify' },
+]
+
 interface Props {
   job: JobStatus | null
   saving: boolean
@@ -35,17 +44,28 @@ export function JobProgress({ job, saving, connection, cancel, retry, save, rese
   const problem = job?.error?.message || connection
   const percent = job?.progress ?? undefined
   const Icon = success ? CircleCheck : working ? LoaderCircle : CircleAlert
+  const position = pipeline.findIndex((step) => step.stage === stage)
+  const tone = success ? 'success' : working ? 'working' : 'problem'
 
   return (
-    <section className="progress-panel" aria-label="Download progress">
+    <section className="progress-panel" aria-label="Download progress" data-tone={tone}>
       <div className="progress-heading">
         <div className="progress-state" role="status" aria-live="polite" aria-atomic="true">
-          <Icon aria-hidden="true" size={20} className={working && !connection ? 'spin' : ''} />
+          <Icon aria-hidden="true" size={18} className={working && !connection ? 'spin' : ''} />
           <strong>{label}</strong>
         </div>
         {percent !== undefined && <span className="progress-number">{percent}%</span>}
       </div>
       {(working || success) && <progress className="meter" aria-label={label} max={100} value={percent} />}
+      {working && position >= 0 && (
+        <ol className="stage-track" aria-hidden="true">
+          {pipeline.map((step, index) => (
+            <li key={step.stage} data-state={index < position ? 'done' : index === position ? 'current' : 'next'}>
+              {step.label}
+            </li>
+          ))}
+        </ol>
+      )}
       {(job?.queue_position || job?.speed_bytes || job?.eta_seconds != null) ? (
         <div className="progress-details">
           {job.queue_position && <span>Position {job.queue_position} in queue</span>}
@@ -54,21 +74,25 @@ export function JobProgress({ job, saving, connection, cancel, retry, save, rese
         </div>
       ) : null}
       {success && job?.width && job.height && job.bytes != null && (
-        <p className="progress-details">{job.width} × {job.height} · {bytes(job.bytes)} · MP4 with audio</p>
+        <ul className="file-meta">
+          <li>{job.width} × {job.height}</li>
+          <li>{bytes(job.bytes)}</li>
+          <li>MP4 with audio</li>
+        </ul>
       )}
       {stage === 'expired' && <p className="progress-details">Prepare the video again to get a fresh file.</p>}
-      {problem && <p role="alert" className="error-inline">{problem}</p>}
+      {problem && <p role="alert" className="notice error">{problem}</p>}
       <div className="progress-actions">
-        {working && job && <button type="button" className="button secondary" disabled={stage === 'cancelling'} onClick={cancel}>Cancel</button>}
         {stage === 'ready' && (
           <button type="button" className="button primary" onClick={save} disabled={saving}>
-            {saving ? <LoaderCircle size={18} className="spin" /> : <Download size={18} />}
+            {saving ? <LoaderCircle size={18} className="spin" aria-hidden="true" /> : <Download size={18} aria-hidden="true" />}
             {saving ? 'Sending to browser…' : 'Save video'}
           </button>
         )}
         {['failed', 'cancelled', 'expired'].includes(stage) && (
-          <button type="button" className="button secondary" onClick={retry}><RotateCcw size={16} /> Retry</button>
+          <button type="button" className="button secondary" onClick={retry}><RotateCcw size={16} aria-hidden="true" /> Retry</button>
         )}
+        {working && job && <button type="button" className="button secondary" disabled={stage === 'cancelling'} onClick={cancel}>Cancel</button>}
         {(!working || (!job && connection)) && (
           <button type="button" className="button quiet" onClick={reset} disabled={saving}>Download another video</button>
         )}

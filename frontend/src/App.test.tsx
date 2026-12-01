@@ -79,11 +79,14 @@ describe('downloader interface', () => {
     expect(fetch.mock.calls.some(([path]) => path.endsWith('/analyze'))).toBe(false)
   })
 
-  it('updates and persists theme', async () => {
+  it('defaults to dark, then updates and persists theme', async () => {
     vi.stubGlobal('fetch', apiMock())
     render(<App />)
-    await userEvent.click(screen.getByRole('button', { name: 'Switch to dark mode' }))
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    await userEvent.click(screen.getByRole('button', { name: 'Switch to light mode' }))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    expect(localStorage.getItem('videograb-theme')).toBe('light')
+    await userEvent.click(screen.getByRole('button', { name: 'Switch to dark mode' }))
     expect(localStorage.getItem('videograb-theme')).toBe('dark')
   })
 })

@@ -45,16 +45,17 @@ test('falls back to polling, cancels, and retries the selected quality', async (
   await expect(page.getByText(/1280 × 720/)).toBeVisible()
 })
 
-test('mobile layout, keyboard focus, dark preference, and FAQ', async ({ page }) => {
+test('mobile layout, keyboard focus, theme preference, and FAQ', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 })
   await page.goto('/')
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
-  await page.getByRole('button', { name: 'Switch to dark mode' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('button', { name: 'Switch to light mode' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await page.reload()
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   const summary = page.getByText('Does VideoGrab support 1080p?', { exact: true })
   await summary.focus()
   await page.keyboard.press('Enter')

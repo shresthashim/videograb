@@ -1,4 +1,4 @@
-import { AudioLines, Check, Clipboard, Clock3, Download, Film, Link2, LoaderCircle, X } from 'lucide-react'
+import { AudioLines, Check, Clipboard, Clock3, Download, Film, Link2, LoaderCircle, ScanSearch, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { bytes, duration, readableTime, validYouTubeUrl } from '../format'
 import { finished, useJobUpdates } from '../hooks/useJob'
@@ -159,115 +159,124 @@ export function Downloader() {
 
   const compatible = video?.options.some((option) => option.available)
   const jobProblem = status?.error?.code
+  const blocked = jobProblem === 'upstream_blocked' || error.includes('automated access')
+  // Drives the viewfinder colour: amber at rest or working, green when the file is ready, red on a problem.
+  const frame = status?.status === 'ready' || status?.status === 'saved' ? 'ready'
+    : error || status?.error || ['failed', 'expired'].includes(status?.status ?? '') ? 'problem' : 'idle'
 
   return (
     <section id="downloader" className="downloader" aria-label="Video downloader">
-      <form onSubmit={submit} noValidate>
-        <label htmlFor="video-url" className="field-label">YouTube video link</label>
-        <div className="form-row">
-          <div className="url-field" data-invalid={errorField ? true : undefined}>
-            <Link2 size={21} className="input-icon" aria-hidden="true" />
-            <input id="video-url" ref={input} type="url" inputMode="url" autoComplete="off"
-              spellCheck={false} placeholder="https://youtu.be/…" maxLength={2048} disabled={busy}
-              value={url} aria-invalid={errorField || undefined}
-              aria-describedby={errorField ? 'form-error' : 'url-hint'}
-              onChange={(event) => { clearResults(); setUrl(event.target.value) }}
-            />
-            {url && (
-              <button className="icon-button clear" type="button" aria-label="Clear link" title="Clear link" disabled={busy}
-                onClick={() => { clearResults(); setUrl(''); input.current?.focus() }}>
-                <X size={16} aria-hidden="true" />
+      <div className="panel viewfinder" data-state={frame}>
+        <form className="link-form" onSubmit={submit} noValidate>
+          <label htmlFor="video-url" className="field-label">YouTube video link</label>
+          <div className="form-row">
+            <div className="url-field" data-invalid={errorField ? true : undefined}>
+              <Link2 size={19} className="input-icon" aria-hidden="true" />
+              <input id="video-url" ref={input} type="url" inputMode="url" autoComplete="off"
+                spellCheck={false} placeholder="https://youtu.be/…" maxLength={2048} disabled={busy}
+                value={url} aria-invalid={errorField || undefined}
+                aria-describedby={errorField ? 'form-error' : 'url-hint'}
+                onChange={(event) => { clearResults(); setUrl(event.target.value) }}
+              />
+              {url && (
+                <button className="icon-button" type="button" aria-label="Clear link" title="Clear link" disabled={busy}
+                  onClick={() => { clearResults(); setUrl(''); input.current?.focus() }}>
+                  <X size={16} aria-hidden="true" />
+                </button>
+              )}
+              <button className="paste-button" type="button" onClick={() => void paste()} disabled={busy}>
+                <Clipboard size={15} aria-hidden="true" /> <span>Paste</span>
               </button>
-            )}
-            <button className="paste-button" type="button" onClick={() => void paste()} disabled={busy}>
-              <Clipboard size={16} aria-hidden="true" /> <span>Paste</span>
+            </div>
+            <button type="submit" className="button primary analyze" disabled={busy}>
+              {analyzing
+                ? <LoaderCircle size={18} className="spin" aria-hidden="true" />
+                : <ScanSearch size={18} aria-hidden="true" />}
+              {analyzing ? 'Analyzing video…' : 'Analyze Video'}
             </button>
           </div>
-          <button type="submit" className="button primary analyze" disabled={busy}>
-            {analyzing ? <LoaderCircle size={18} className="spin" aria-hidden="true" /> : null}
-            {analyzing ? 'Analyzing video…' : 'Analyze Video'}
-          </button>
-        </div>
-        <p className="field-hint" id="url-hint">Supports video, Shorts, and completed livestream links.</p>
-        {error && <p id="form-error" className="error-inline" role="alert">{error}</p>}
-      </form>
+          <p className="field-hint" id="url-hint">Works with regular videos, Shorts, and finished livestreams.</p>
+          {error && <p id="form-error" className="notice error" role="alert">{error}</p>}
+        </form>
 
-      {analyzing && (
-        <div className="loading-result" role="status" aria-label="Analyzing video">
-          <div className="skeleton thumbnail-skeleton" />
-          <div className="skeleton-lines"><div className="skeleton" /><div className="skeleton" /></div>
-        </div>
-      )}
-
-      {video && (
-        <div className="analysis-result">
-          <div className="media-summary">
-            <div className="thumbnail">
-              {video.thumbnail && !thumbnailFailed
-                ? <img src={video.thumbnail} referrerPolicy="no-referrer" alt="" onError={() => setThumbnailFailed(true)} />
-                : <Film size={32} aria-hidden="true" />}
-              <span className="duration-tag">{duration(video.duration)}</span>
-            </div>
-            <div className="media-text">
-              <h2 ref={announced} tabIndex={-1}>{video.title}</h2>
-              <p>{video.channel}</p>
-              {compatible && <p className="media-spec"><AudioLines size={16} aria-hidden="true" /> MP4 with audio</p>}
+        {analyzing && (
+          <div className="result result-loading" role="status" aria-label="Analyzing video">
+            <div className="preview skeleton" />
+            <div className="result-body">
+              <div className="skeleton line" />
+              <div className="skeleton-grid">{[0, 1, 2, 3].map((n) => <div key={n} className="skeleton tile" />)}</div>
             </div>
           </div>
+        )}
 
-          <fieldset className="quality-group" disabled={busy}>
-            <legend>Video quality</legend>
-            <div className="quality-grid">
-              {video.options.map((option) => {
-                const checked = option.quality === quality
-                return (
-                  <label className="quality-card" key={option.quality} data-selected={checked} data-available={option.available}>
-                    <input type="radio" name="quality" value={option.quality} disabled={!option.available}
-                      checked={checked} onChange={() => {
-                        setQuality(option.quality)
-                        setJob(null)
-                        setStatus(null)
-                        setError('')
-                      }} />
-                    <span className="radio-mark" aria-hidden="true">{checked && <Check size={12} strokeWidth={3} />}</span>
-                    <strong>{option.quality}p</strong>
-                    <span className="quality-name">{qualityName[option.quality]}</span>
-                    <small>{option.available
-                      ? option.estimated_bytes != null ? `~${bytes(option.estimated_bytes)}` : 'Size varies'
-                      : option.reason}</small>
-                  </label>
-                )
-              })}
+        {video && (
+          <div className="result">
+            <div className="result-media">
+              <div className="preview frame-marks">
+                {video.thumbnail && !thumbnailFailed
+                  ? <img src={video.thumbnail} referrerPolicy="no-referrer" alt="" onError={() => setThumbnailFailed(true)} />
+                  : <Film size={36} aria-hidden="true" />}
+                <span className="timecode">{duration(video.duration)}</span>
+              </div>
+              <div className="media-text">
+                <h2 ref={announced} tabIndex={-1}>{video.title}</h2>
+                <p className="channel">{video.channel}</p>
+                {compatible && <p className="media-spec"><AudioLines size={15} aria-hidden="true" /> MP4 with audio</p>}
+              </div>
             </div>
-          </fieldset>
 
-          {!compatible && <p className="error-inline" role="status">No compatible MP4 quality fits this video. Try another authorized video.</p>}
-          {compatible && !job && (
-            <div className="download-row">
-              <button type="button" className="button primary" disabled={busy || !quality} onClick={() => void prepare()}>
-                {starting ? <LoaderCircle size={19} className="spin" /> : <Download size={19} />}
-                {starting ? 'Preparing download…' : 'Download MP4'}
-              </button>
+            <div className="result-body">
+              <fieldset className="quality-group" disabled={busy}>
+                <legend>Video quality</legend>
+                <div className="quality-grid">
+                  {video.options.map((option) => {
+                    const checked = option.quality === quality
+                    return (
+                      <label className="quality-option" key={option.quality} data-selected={checked} data-available={option.available}>
+                        <input type="radio" name="quality" value={option.quality} disabled={!option.available}
+                          checked={checked} onChange={() => {
+                            setQuality(option.quality)
+                            setJob(null)
+                            setStatus(null)
+                            setError('')
+                          }} />
+                        <span className="radio-mark" aria-hidden="true">{checked && <Check size={11} strokeWidth={3.5} />}</span>
+                        <strong>{option.quality}p</strong>
+                        <span className="quality-name">{qualityName[option.quality]}</span>
+                        <small>{option.available
+                          ? option.estimated_bytes != null ? `~${bytes(option.estimated_bytes)}` : 'Size varies'
+                          : option.reason}</small>
+                      </label>
+                    )
+                  })}
+                </div>
+              </fieldset>
+
+              {!compatible && <p className="notice error" role="status">No compatible MP4 quality fits this video. Try another authorized video.</p>}
+              {compatible && !job && (
+                <button type="button" className="button primary block" disabled={busy || !quality} onClick={() => void prepare()}>
+                  {starting ? <LoaderCircle size={18} className="spin" aria-hidden="true" /> : <Download size={18} aria-hidden="true" />}
+                  {starting ? 'Preparing download…' : 'Download MP4'}
+                </button>
+              )}
+              {job && (
+                <JobProgress job={status} saving={saving} connection={connection} cancel={() => void cancel()}
+                  retry={() => void prepare()} save={() => void save()} reset={reset} />
+              )}
+              {attemptedSave && !saving && status?.status === 'ready' && !error && (
+                <p className="field-hint">Check your browser’s downloads. You can try saving again while the file is available.</p>
+              )}
             </div>
-          )}
-          {job && (
-            <JobProgress job={status} saving={saving} connection={connection} cancel={() => void cancel()}
-              retry={() => void prepare()} save={() => void save()} reset={reset} />
-          )}
-          {attemptedSave && !saving && status?.status === 'ready' && !error && (
-            <p className="field-hint">Check your browser’s downloads. You can try saving again while the file is available.</p>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
-      {(jobProblem === 'upstream_blocked' || error.includes('automated access')) && (
-        <a className="official-link" href="#official-downloads">See official download options</a>
-      )}
+        {blocked && <a className="official-link" href="#official-downloads">See official download options</a>}
+      </div>
       {limits && (
-        <div className="card-limits">
-          <Clock3 size={16} aria-hidden="true" />
+        <p className="limits">
+          <Clock3 size={15} aria-hidden="true" />
           <span>Up to {readableTime(limits.max_duration_seconds)} and {bytes(limits.max_file_bytes)} per video</span>
-        </div>
+        </p>
       )}
     </section>
   )
