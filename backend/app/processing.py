@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .config import ROOT, Settings
 from .errors import ERRORS, AppError
-from .schemas import Video
+from .schemas import DownloadOption, Option, Video
 
 
 class Processor:
@@ -70,19 +70,22 @@ class Processor:
         async with asyncio.timeout(self.settings.analysis_timeout_seconds):
             return await self.extract("analyze", identifier)
 
-    async def process(self, identifier: str, option, directory: Path, report):
+    async def process(self, identifier: str, option: DownloadOption, directory: Path, report):
         video = await self.extract(
             "download", identifier, str(option.quality), str(directory), str(self.settings.max_file_bytes), report=report,
         )
+        if option.quality == "audio":
+            output = directory / "audio.m4a"
+            return output, await self.verify(output, video.audio_option, video.duration, report)
+
         selected = next(row for row in video.options if row.quality == option.quality and row.available)
         if (option.width, option.height) != (selected.width, selected.height):
             raise AppError("resolution_unavailable")
 
         report("merging")
-        path, info = await self.merge_and_verify(directory, selected, video.duration, report)
-        return path, info
+        return await self.merge_and_verify(directory, selected, video.duration, report)
 
-    async def merge_and_verify(self, directory: Path, option, duration: float, report):
+    async def merge_and_verify(self, directory: Path, option: Option, duration: float, report):
         output = directory / "output.mp4"
         video_file = directory / "video.mp4"
         audio_file = directory / "audio.m4a"
@@ -103,7 +106,12 @@ class Processor:
             raise AppError("processing_failed")
         video_file.unlink()
         audio_file.unlink(missing_ok=True)
+        return output, await self.verify(output, option, duration, report)
 
+    async def verify(self, output: Path, option: DownloadOption, duration: float, report):
+        written = output.stat().st_size
+        if written > self.settings.max_file_bytes:
+            raise AppError("file_too_large")
         report("verifying")
         status, contents = await self.run([
             "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries",
@@ -113,18 +121,26 @@ class Processor:
         try:
             result = json.loads(contents)
             media = result["format"]
-            video = next(s for s in result["streams"] if s["codec_type"] == "video")
-            audio = next(s for s in result["streams"] if s["codec_type"] == "audio")
-            actual_duration = float(media["duration"])
-            video_duration, audio_duration = float(video["duration"]), float(audio["duration"])
-            dimensions = (video["width"], video["height"])
-            if (status or "mp4" not in media["format_name"].split(",")
-                    or video["codec_name"] != "h264" or audio["codec_name"] != "aac"
-                    or dimensions != (option.width, option.height)
-                    or not all(abs(value - duration) <= max(2.0, duration * 0.02)
-                               for value in (actual_duration, video_duration, audio_duration))
-                    or min(video_duration, audio_duration) <= 0):
+            streams = result["streams"]
+            audio = next(stream for stream in streams if stream["codec_type"] == "audio")
+            if status or "mp4" not in media["format_name"].split(",") or audio["codec_name"] != "aac":
+                raise ValueError
+
+            durations = [float(media["duration"]), float(audio["duration"])]
+            info = {"bytes": written}
+            if option.quality == "audio":
+                if len(streams) != 1:
+                    raise ValueError
+            else:
+                video = next(stream for stream in streams if stream["codec_type"] == "video")
+                dimensions = (video["width"], video["height"])
+                if video["codec_name"] != "h264" or dimensions != (option.width, option.height):
+                    raise ValueError
+                info.update(width=dimensions[0], height=dimensions[1])
+                durations.append(float(video["duration"]))
+            tolerance = max(2.0, duration * 0.02)
+            if not all(0 < value and abs(value - duration) <= tolerance for value in durations):
                 raise ValueError
         except (KeyError, TypeError, ValueError, StopIteration) as exc:
             raise AppError("processing_failed") from exc
-        return output, {"width": dimensions[0], "height": dimensions[1], "bytes": written}
+        return info

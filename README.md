@@ -2,12 +2,13 @@
 
 # VideoGrab
 
-Self-hosted YouTube downloader for authorized videos. Save MP4s with audio at up to 1080p, track progress live, and run with Docker.
+Self-hosted YouTube downloader with up to 1080p MP4, audio-only M4A, and live progress. The frontend and API run in one Docker container.
 
 [Quick start](#quick-start) · [Deploy to Render](#deploy-to-render) · [Configuration](#configuration) · [API](#api) · [Testing](#testing)
 
 - **Choose the source quality.** VideoGrab shows which resolutions are available, with file size estimates and reasons when a quality is unavailable.
 - **Save one MP4 with audio.** FFmpeg combines compatible streams while preserving source resolution and frame rate. FFprobe checks the finished file before delivery.
+- **Save audio only.** Choose **Audio only** after analysis to download the source AAC audio as an M4A when available.
 - **Follow the job live.** See queue position, download progress, and the processing stage. Save the result directly through your browser.
 - **Run a single container.** React, FastAPI, yt-dlp, Deno, FFmpeg, and FFprobe are packaged together. The service uses an in-memory queue and cleans up temporary files automatically.
 
@@ -19,7 +20,7 @@ With Docker and Compose v2 installed, run the following command from the project
 docker compose up --build -d
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080/). Paste a video link, select **Analyze Video**, choose an available resolution, then select **Download MP4** and **Save video**.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080/). Paste a video link, select **Analyze Video**, choose an available resolution, then select **Download MP4** and **Save video**. For audio, select **Audio only**, then **Download M4A** and **Save audio**.
 
 ```sh
 # Check service readiness and the installed media tools
@@ -64,7 +65,7 @@ VideoGrab supports individual watch links, youtu.be short links, Shorts, and eli
 
 The service rejects playlist and channel downloads, active livestreams, DRM-protected videos, and videos that require an account or membership. A watch link with playlist parameters is processed as a single video. YouTube may rate-limit requests or block a hosting IP. VideoGrab reports those upstream errors and stops the request.
 
-Use VideoGrab for content you are authorized to download and in accordance with YouTube’s terms. For your own uploads, YouTube Studio and Google Takeout provide official export options. [YouTube Terms of Service](https://www.youtube.com/t/terms) · [YouTube Studio](https://studio.youtube.com/) · [Google Takeout](https://takeout.google.com/)
+For your own uploads, YouTube Studio and Google Takeout provide official export options. [YouTube Studio](https://studio.youtube.com/) · [Google Takeout](https://takeout.google.com/)
 
 ## How it works
 
@@ -81,23 +82,51 @@ Use VideoGrab for content you are authorized to download and in accordance with 
 
 ## Deploy to Render
 
-1. Push the project to a GitHub repository with [`render.yaml`](render.yaml) at its root.
-2. In the Render Dashboard, connect GitHub, choose **New → Blueprint**, and select the repository and branch. Confirm the preview shows one **Free** web service using the **Docker** runtime and the health path `/api/v1/health`. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code)
-3. Deploy and open the service URL from the dashboard. Verify that `GET /api/v1/health` returns HTTP 200 and `"ready":true`. Render provides the public URL and port. Set `VIDEOGRAB_PUBLIC_URL` if you use a custom HTTPS domain.
-4. Test with a video you are authorized to download. For a landscape 1080p selection, FFprobe should show a 1920 × 1080 H.264 video track and an AAC audio track.
+The Docker image contains both the React frontend and the FastAPI backend. Deploy it as a single web service.
+
+### Docker Hub deployment
+
+1. Create a `videograb` repository on Docker Hub.
+2. From the project root, replace `YOUR_DOCKERHUB_USERNAME` and build and push the image. Use `sudo` for both Docker commands if your installation requires it. [Docker Buildx reference](https://docs.docker.com/reference/cli/docker/buildx/build/)
 
    ```sh
-   ffprobe -v error -show_entries stream=codec_type,codec_name,width,height \
-     -of json "your-video.mp4"
+   docker login
+   docker buildx build --platform linux/amd64 \
+     --tag docker.io/YOUR_DOCKERHUB_USERNAME/videograb:latest --push .
    ```
 
-To configure the service manually, choose **New → Web Service**, select **Docker** and **Free**, and copy the environment settings and health check path from [`render.yaml`](render.yaml). [Render Blueprint schema](https://render.com/docs/blueprint-spec)
+3. In Render, select **New → Web Service → Existing Image**. Enter `docker.io/YOUR_DOCKERHUB_USERNAME/videograb:latest` and select **Connect**. For a private image, add a Docker Hub credential with pull access. [Render image deployment](https://render.com/docs/deploying-an-image#setup)
+4. Select the **Free** plan. Under **Advanced**, set the health check path to `/api/v1/health` and add `VIDEOGRAB_TRUST_RENDER_INGRESS=true`. Then select **Deploy Web Service**. [Render web service setup](https://render.com/docs/web-services#deploy-your-own-code)
+
+For updates, rebuild and push the same tag, then select **Manual Deploy → Deploy latest reference** in Render. [Render manual deployment](https://render.com/docs/deploying-an-image#triggering-a-deploy)
+
+### GitHub Blueprint
+
+1. Push the project to a GitHub repository with [`render.yaml`](render.yaml) at its root.
+2. In the Render Dashboard, connect GitHub, choose **New → Blueprint**, and select the repository and branch. Confirm the preview shows one **Free** web service using the **Docker** runtime and the health path `/api/v1/health`. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code)
+3. Select **Deploy Blueprint**. [Render Blueprint schema](https://render.com/docs/blueprint-spec)
+
+### Verify the deployment
+
+Open the service URL shown in Render and verify that `/api/v1/health` returns HTTP 200 with `"ready":true`. Render provides the public URL and port. Set `VIDEOGRAB_PUBLIC_URL` if you use a custom HTTPS domain.
+
+```sh
+curl -fsS https://YOUR-SERVICE.onrender.com/api/v1/health
+```
+
+Test both download modes with a short video you’re authorized to save. For a landscape 1080p MP4, FFprobe should show a 1920 × 1080 H.264 video track and an AAC audio track. An audio-only M4A should have a single AAC track.
+
+```sh
+ffprobe -v error -show_entries stream=codec_type,codec_name,width,height \
+  -of json "your-video.mp4"
+ffprobe -v error -show_entries stream=codec_type,codec_name -of json "your-audio.m4a"
+```
 
 ### Free-tier limits
 
 As verified on December 1, 2026, a Render Free web service provides **512 MB RAM and 0.1 CPU**. A Hobby workspace costs **$0/month within included usage** and shares **750 free instance hours**, **5 GB outbound bandwidth**, and **500 Starter build minutes** per month. The service can sleep after 15 minutes of inactivity and typically takes about a minute to wake. Jobs and temporary files can be lost on a restart, redeploy, or sleep. [Render Free limits](https://render.com/docs/free) · [Render pricing](https://render.com/pricing) · [Compute allocations](https://render.com/articles/from-side-project-to-production-scaling-your-first-app)
 
-With a payment method, published overage rates are **$0.15/GB** for public egress and **$5 per 1,000 Starter build minutes**. Without one, exhausted bandwidth can suspend free services and exhausted build minutes can pause new builds. Render can also suspend unusually high service-initiated traffic. VideoGrab uses outbound HTTPS. Render Free blocks outbound SMTP on ports 25, 465, and 587. The application quota covers MP4 transfers for the current process. Check Render’s dashboard for workspace-level usage and billing. [Outbound bandwidth](https://render.com/docs/outbound-bandwidth) · [Build pipeline](https://render.com/docs/build-pipeline) · [Acceptable Use Policy](https://render.com/acceptable-use)
+With a payment method, published overage rates are **$0.15/GB** for public egress and **$5 per 1,000 Starter build minutes**. Without one, exhausted bandwidth can suspend free services and exhausted build minutes can pause new builds. Render can also suspend unusually high service-initiated traffic. VideoGrab uses outbound HTTPS. Render Free blocks outbound SMTP on ports 25, 465, and 587. The application quota covers MP4 and M4A transfers for the current process. Check Render’s dashboard for workspace-level usage and billing. [Outbound bandwidth](https://render.com/docs/outbound-bandwidth) · [Build pipeline](https://render.com/docs/build-pipeline) · [Acceptable Use Policy](https://render.com/acceptable-use)
 
 ## Configuration
 
@@ -119,7 +148,7 @@ Copy `.env.example` to `.env` to set local overrides. Docker Compose forwards th
 | `VIDEOGRAB_RETENTION_SECONDS` | `600` | How long a verified file can be saved. A successful transfer removes it sooner. |
 | `VIDEOGRAB_METADATA_TTL_SECONDS` | `600` | Cache lifetime for analyzed metadata. |
 | `VIDEOGRAB_TEMP_BUDGET_BYTES` | `750000000` | Budget for all temporary inputs and outputs. Keep this at least twice the per-file cap. |
-| `VIDEOGRAB_BANDWIDTH_BYTES_PER_DAY` | `150000000` | Rolling 24-hour cap for outbound MP4 delivery from one running process. Zero disables this app quota. |
+| `VIDEOGRAB_BANDWIDTH_BYTES_PER_DAY` | `150000000` | Rolling 24-hour cap for outbound file delivery from one running process. Zero disables this app quota. |
 | `VIDEOGRAB_REQUEST_BODY_BYTES` | `4096` | Maximum JSON POST size, including chunked bodies. |
 | `VIDEOGRAB_TEMP_DIR` | `/tmp/videograb` | Dedicated private directory owned by the service. Docker and Render use `/var/tmp/videograb`. |
 | `VIDEOGRAB_DENO_PATH` | `deno` | Deno executable name or path. |
@@ -136,11 +165,11 @@ All endpoints are under `/api/v1`. Job creation returns the job ID and access to
 | `GET /health` | Check readiness and media dependencies. |
 | `GET /limits` | Read the limits shown in the UI. |
 | `POST /analyze` | Analyze a single video using `{"url":"https://youtu.be/VIDEO_ID"}`. |
-| `POST /download` | Queue a download using `{"video_id":"VIDEO_ID","quality":1080}`. |
+| `POST /download` | Queue MP4 with `{"video_id":"VIDEO_ID","quality":1080}` or M4A with `{"video_id":"VIDEO_ID","quality":"audio"}`. |
 | `GET /jobs/{job_id}` | Read the current job state. |
 | `GET /jobs/{job_id}/events` | Subscribe to server-sent progress events. |
 | `HEAD /jobs/{job_id}/file` | Check file availability and response headers. |
-| `GET /jobs/{job_id}/file` | Stream the verified MP4. |
+| `GET /jobs/{job_id}/file` | Stream the verified MP4 or M4A. |
 | `DELETE /jobs/{job_id}` | Cancel a job and release its resources. |
 
 Errors use the shape `{"error":{"code":"…","message":"…"}}`.

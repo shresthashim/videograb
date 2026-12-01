@@ -1,4 +1,4 @@
-import type { JobKey, JobStatus, Limits, Quality, Video } from '../types'
+import type { DownloadQuality, JobKey, JobStatus, Limits, Video } from '../types'
 
 const ROOT = '/api/v1'
 
@@ -42,7 +42,7 @@ function auth(job: JobKey) {
 export const getLimits = (signal: AbortSignal) => json<Limits>('/limits', { signal })
 export const analyze = (url: string, signal: AbortSignal) =>
   json<Video>('/analyze', post({ url }, signal))
-export const createJob = (video_id: string, quality: Quality, signal: AbortSignal) =>
+export const createJob = (video_id: string, quality: DownloadQuality, signal: AbortSignal) =>
   json<JobKey>('/download', post({ video_id, quality }, signal))
 export const getStatus = (job: JobKey, signal: AbortSignal) =>
   json<JobStatus>(jobPath(job), { headers: auth(job), signal })

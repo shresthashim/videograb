@@ -83,6 +83,31 @@ def test_jobs_and_cookie_backed_streaming(tmp_path, generated_media):
         assert not list((tmp_path / "private").glob("job-*"))
 
 
+def test_audio_job_streams_m4a_and_removes_it_after_save(tmp_path, generated_media):
+    client, _ = client_with(tmp_path, generated_media)
+    with client:
+        assert analyze(client).json()["audio_option"]["container"] == "m4a"
+        creation = job(client, "audio")
+        assert creation.status_code == 202
+        data = creation.json()
+        response = client.get(route(data) + "/events", headers=header(data))
+        rows = [json.loads(row[6:]) for row in response.text.splitlines() if row.startswith("data: ")]
+        assert any(row["status"] == "downloading_audio" for row in rows)
+        assert all(row["status"] not in {"downloading_video", "merging"} for row in rows)
+        ready = rows[-1]
+        assert ready["status"] == "ready" and ready["quality"] == "audio"
+        assert ready["width"] is None and ready["height"] is None
+
+        head = client.head(route(data) + "/file", headers=header(data))
+        assert head.headers["content-type"] == "audio/mp4"
+        assert head.headers["content-disposition"].endswith("Generated%20test%20footage%20-%20Audio.m4a")
+        response = client.get(route(data) + "/file")
+        assert response.status_code == 200 and response.headers["content-type"] == "audio/mp4"
+        assert response.content == (generated_media / "audio.m4a").read_bytes()
+        assert client.get(route(data), headers=header(data)).json()["status"] == "saved"
+        assert not list((tmp_path / "private").glob("job-*"))
+
+
 def test_queue_positions_pending_and_running_cancellation(tmp_path, generated_media):
     client, processor = client_with(tmp_path, generated_media, waiting_jobs=1)
     processor.step_seconds = .4

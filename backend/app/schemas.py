@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Quality = Literal[360, 480, 720, 1080]
+DownloadQuality = Quality | Literal["audio"]
 QUALITIES = (1080, 720, 480, 360)
 VideoID = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{11}$")]
 Stage = Literal[
@@ -21,7 +22,7 @@ class AnalyzeInput(Input):
 
 class DownloadInput(Input):
     video_id: VideoID
-    quality: Quality
+    quality: DownloadQuality
 
 
 class Option(BaseModel):
@@ -38,6 +39,18 @@ class Option(BaseModel):
     audio: bool = False
 
 
+class AudioOption(BaseModel):
+    quality: Literal["audio"] = "audio"
+    container: Literal["m4a"] = "m4a"
+    available: bool
+    reason: str | None = None
+    estimated_bytes: int | None = None
+    audio_codec: str | None = None
+
+
+DownloadOption = Option | AudioOption
+
+
 class Video(BaseModel):
     video_id: VideoID
     title: str
@@ -50,6 +63,7 @@ class Video(BaseModel):
     video_codecs: list[str]
     audio_codecs: list[str]
     options: list[Option]
+    audio_option: AudioOption
 
 
 class JobCreated(BaseModel):
@@ -60,7 +74,7 @@ class JobCreated(BaseModel):
 class JobStatus(BaseModel):
     job_id: str
     status: Stage
-    quality: Quality
+    quality: DownloadQuality
     progress: int | None = None
     speed_bytes: int | None = None
     eta_seconds: int | None = None

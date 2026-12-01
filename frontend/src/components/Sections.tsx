@@ -10,8 +10,8 @@ export function Hero() {
           <div className="hero-copy">
             <h1 id="hero-title">Download YouTube videos in Full&nbsp;HD, with&nbsp;sound.</h1>
             <p>
-              Paste a link to a video you have permission to save. Pick a resolution up to 1080p and get one MP4
-              with picture and audio together. Free within usage limits, no account needed.
+              Paste a link to a video you want to save, pick up to 1080p, and get one MP4 with picture
+              and audio together. Free within usage limits, no account needed.
             </p>
           </div>
           <dl className="spec-sheet">

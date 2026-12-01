@@ -21,6 +21,7 @@ const video: Video = {
   video_id: 'DemoVideo01', title: 'My sample title', duration: 77, thumbnail: null,
   channel: 'Sample channel', available_resolutions: [1080, 720], available_containers: ['mp4'],
   video_codecs: ['avc1'], audio_codecs: ['aac'], options: rows,
+  audio_option: { quality: 'audio', container: 'm4a', available: true, reason: null, estimated_bytes: 10_000, audio_codec: 'aac' },
 }
 
 function apiMock(result: Video = video) {
@@ -55,7 +56,37 @@ describe('downloader interface', () => {
     expect(screen.getByRole('radio', { name: /1080p/ })).toBeChecked()
     expect(screen.getByRole('radio', { name: /480p/ })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Download MP4' })).toBeEnabled()
-    expect(within(screen.getByRole('region', { name: 'Video downloader' })).queryByRole('checkbox')).toBeNull()
+    const downloader = within(screen.getByRole('region', { name: 'Video downloader' }))
+    expect(downloader.getByRole('checkbox', { name: 'Audio only' })).not.toBeChecked()
+    expect(downloader.queryByRole('checkbox', { name: /permission/i })).toBeNull()
+  })
+
+  it('switches to M4A and keeps the selected resolution when switching back', async () => {
+    vi.stubGlobal('fetch', apiMock())
+    render(<App />)
+    const user = await submit()
+    await user.click(await screen.findByRole('radio', { name: /720p/ }))
+    const checkbox = screen.getByRole('checkbox', { name: 'Audio only' })
+    await user.click(checkbox)
+    expect(checkbox).toHaveAccessibleDescription('M4A · ~10 KB')
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Download M4A' })).toBeEnabled()
+    await user.click(checkbox)
+    expect(screen.getByRole('radio', { name: /720p/ })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Download MP4' })).toBeEnabled()
+  })
+
+  it('disables audio only when compatible AAC is unavailable', async () => {
+    vi.stubGlobal('fetch', apiMock({
+      ...video,
+      audio_option: { ...video.audio_option, available: false, reason: 'No compatible AAC audio stream.' },
+    }))
+    render(<App />)
+    await submit()
+    const checkbox = await screen.findByRole('checkbox', { name: 'Audio only' })
+    expect(checkbox).toBeDisabled()
+    expect(checkbox).toHaveAccessibleDescription('No compatible AAC audio stream.')
+    expect(screen.getByRole('button', { name: 'Download MP4' })).toBeEnabled()
   })
 
   it('uses an available lower option when 1080p is incompatible', async () => {

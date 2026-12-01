@@ -11,7 +11,7 @@ test('analyzes immediately and saves a verified 1080p file', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'Generated test footage' })).toBeFocused()
   await expect(page.getByRole('radio', { name: /1080p/ })).toBeChecked()
   await expect(page.getByRole('radio', { name: /480p/ })).toBeDisabled()
-  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Audio only' })).not.toBeChecked()
   await page.getByRole('button', { name: 'Download MP4' }).click()
   await expect(page.getByText('Downloading video', { exact: true })).toBeVisible()
   await expect(page.getByText('28%')).toBeVisible()
@@ -30,6 +30,25 @@ test('analyzes immediately and saves a verified 1080p file', async ({ page }) =>
   await expect(page.getByText('Download sent to your browser')).toBeVisible()
   await page.getByRole('button', { name: 'Download another video' }).click()
   await expect(field).toBeEmpty()
+})
+
+test('saves an M4A with a single AAC track in audio-only mode', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('textbox', { name: 'YouTube video link' }).fill(video)
+  await page.getByRole('button', { name: 'Analyze Video' }).click()
+  await page.getByRole('checkbox', { name: 'Audio only' }).check()
+  await expect(page.getByRole('group', { name: 'Video quality' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Download M4A' }).click()
+  await expect(page.getByText('Downloading audio', { exact: true })).toBeVisible()
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Save audio' }).click()
+  const download = await pending
+  expect(download.suggestedFilename()).toBe('Generated test footage - Audio.m4a')
+  const path = await download.path()
+  const payload = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', path], { encoding: 'utf8' }))
+  expect(payload.streams).toHaveLength(1)
+  expect(payload.streams[0]).toMatchObject({ codec_name: 'aac', codec_type: 'audio' })
+  await expect(page.getByText('Download sent to your browser')).toBeVisible()
 })
 
 test('falls back to polling, cancels, and retries the selected quality', async ({ page }) => {

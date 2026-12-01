@@ -161,7 +161,7 @@ def bearer(request: Request) -> str | None:
 
 
 class DownloadResponse(StreamingResponse):
-    def __init__(self, manager: JobManager, job: Job, path, size: int, headers: dict[str, str]):
+    def __init__(self, manager: JobManager, job: Job, path, size: int, media_type: str, headers: dict[str, str]):
         self.manager, self.job, self.size = manager, job, size
         self.sent = 0
 
@@ -170,7 +170,7 @@ class DownloadResponse(StreamingResponse):
                 while data := file.read(128 * 1024):
                     yield data
 
-        super().__init__(iterate_in_threadpool(chunks()), media_type="video/mp4", headers=headers)
+        super().__init__(iterate_in_threadpool(chunks()), media_type=media_type, headers=headers)
 
     async def __call__(self, scope, receive, send):
         complete = False
@@ -312,15 +312,18 @@ def create_app(settings: Settings | None = None, processor: Processor | None = N
     async def file(job_id: str, request: Request):
         job = manager.authenticate(job_id, bearer(request) or request.cookies.get(COOKIE))
         path, size = manager.file_details(job)
-        filename = attachment_name(job.title, job.option.quality)
+        quality = job.option.quality
+        filename = attachment_name(job.title, quality)
+        media_type = "audio/mp4" if quality == "audio" else "video/mp4"
+        fallback = "VideoGrab.m4a" if quality == "audio" else f"VideoGrab-{quality}p.mp4"
         headers = {
             "Content-Length": str(size), "Accept-Ranges": "none",
-            "Content-Disposition": f"attachment; filename=VideoGrab-{job.option.quality}p.mp4; filename*=UTF-8''{quote(filename, safe='')}",
+            "Content-Disposition": f"attachment; filename={fallback}; filename*=UTF-8''{quote(filename, safe='')}",
         }
         if request.method == "HEAD":
-            return Response(headers=headers, media_type="video/mp4")
+            return Response(headers=headers, media_type=media_type)
         manager.begin_transfer(job, size)
-        return DownloadResponse(manager, job, path, size, headers)
+        return DownloadResponse(manager, job, path, size, media_type, headers)
 
     @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
     async def index():

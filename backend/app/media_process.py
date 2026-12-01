@@ -205,6 +205,12 @@ def fetch(source: Source, destination: Path, limit: int, stage: str, base: int, 
 
 
 def retrieve(selected: Selection, directory: Path, limit: int):
+    if selected.video is None:
+        if selected.audio is None:
+            raise AppError("audio_unavailable")
+        fetch(selected.audio, directory / "audio.m4a", limit, "downloading_audio", 0, 90)
+        return
+
     video_weight = 90
     if selected.audio:
         video_size, audio_size = selected.video.size, selected.audio.size
@@ -229,9 +235,9 @@ def main():
             emit(video=metadata.model_dump())
         elif mode == "download":
             quality, directory, byte_limit = args
-            selected = selections.get(int(quality))
+            selected = selections.get("audio" if quality == "audio" else int(quality))
             if selected is None:
-                raise AppError("resolution_unavailable")
+                raise AppError("audio_unavailable" if quality == "audio" else "resolution_unavailable")
             retrieve(selected, Path(directory), int(byte_limit))
             emit(video=metadata.model_dump())
     except AppError as error:

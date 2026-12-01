@@ -58,12 +58,16 @@ class FixtureProcessor(Processor):
             raise AppError("upstream_blocked")
         return inspect_formats(raw_metadata(identifier), identifier, self.settings)[0]
 
-    async def process(self, identifier, option, directory, report):
-        report("downloading_video", progress=28, speed_bytes=125_000, eta_seconds=2)
-        shutil.copyfile(self.media / f"{option.quality}.mp4", directory / "video.mp4")
-        await asyncio.sleep(self.step_seconds)
+    async def extract(self, mode, identifier, *args, report=None):
+        assert mode == "download"
+        quality, location, _ = args
+        directory = Path(location)
+        if quality != "audio":
+            report("downloading_video", progress=28, speed_bytes=125_000, eta_seconds=2)
+            shutil.copyfile(self.media / f"{quality}.mp4", directory / "video.mp4")
+            await asyncio.sleep(self.step_seconds)
+
         report("downloading_audio", progress=77)
         shutil.copyfile(self.media / "audio.m4a", directory / "audio.m4a")
         await asyncio.sleep(self.step_seconds)
-        report("merging")
-        return await self.merge_and_verify(directory, option, 1.5, report)
+        return inspect_formats(raw_metadata(identifier), identifier, self.settings)[0]

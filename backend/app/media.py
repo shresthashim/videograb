@@ -3,7 +3,7 @@ from math import isfinite
 
 from .config import Settings
 from .errors import AppError
-from .schemas import QUALITIES, Option, Video
+from .schemas import QUALITIES, AudioOption, DownloadOption, DownloadQuality, Option, Video
 from .security import THUMBNAIL, https_url, upstream_url
 
 
@@ -16,8 +16,8 @@ class Source:
 
 @dataclass(frozen=True)
 class Selection:
-    option: Option
-    video: Source
+    option: DownloadOption
+    video: Source | None
     audio: Source | None
 
 
@@ -81,7 +81,7 @@ def direct(fmt: dict) -> bool:
     return True
 
 
-def inspect_formats(info: dict, identifier: str, settings: Settings) -> tuple[Video, dict[int, Selection]]:
+def inspect_formats(info: dict, identifier: str, settings: Settings) -> tuple[Video, dict[DownloadQuality, Selection]]:
     if info.get("id") != identifier or info.get("_type", "video") != "video":
         raise AppError("video_unavailable")
     if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming", "post_live"}:
@@ -113,7 +113,19 @@ def inspect_formats(info: dict, identifier: str, settings: Settings) -> tuple[Vi
         key=lambda fmt: (language_preference(fmt), number(fmt.get("abr")) or 0),
         reverse=True,
     )
-    selections = {}
+    selections: dict[DownloadQuality, Selection] = {}
+    audio_option = AudioOption(available=False, reason="No compatible AAC audio stream.")
+    for track in audio:
+        audio_source = source(track, duration)
+        if audio_source.size is not None and audio_source.size > settings.max_file_bytes:
+            audio_option.reason = "Over the estimated file size limit."
+            continue
+        audio_option = AudioOption(
+            available=True, estimated_bytes=audio_source.size, audio_codec=codec(track, "acodec"),
+        )
+        selections["audio"] = Selection(audio_option, None, audio_source)
+        break
+
     options = []
     for quality in QUALITIES:
         base = Option(quality=quality, available=False)
@@ -171,5 +183,5 @@ def inspect_formats(info: dict, identifier: str, settings: Settings) -> tuple[Vi
         available_containers=sorted({text(fmt.get("ext"), "", 15) for fmt in formats} - {""})[:32],
         video_codecs=sorted({codec(fmt, "vcodec") for fmt in formats} - {"none"})[:32],
         audio_codecs=sorted({codec(fmt, "acodec") for fmt in formats} - {"none"})[:32],
-        options=options,
+        options=options, audio_option=audio_option,
     ), selections

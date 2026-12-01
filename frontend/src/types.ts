@@ -1,4 +1,5 @@
 export type Quality = 1080 | 720 | 480 | 360
+export type DownloadQuality = Quality | 'audio'
 
 export interface Option {
   quality: Quality
@@ -14,6 +15,15 @@ export interface Option {
   audio: boolean
 }
 
+export interface AudioOption {
+  quality: 'audio'
+  container: 'm4a'
+  available: boolean
+  reason: string | null
+  estimated_bytes: number | null
+  audio_codec: string | null
+}
+
 export interface Video {
   video_id: string
   title: string
@@ -25,6 +35,7 @@ export interface Video {
   video_codecs: string[]
   audio_codecs: string[]
   options: Option[]
+  audio_option: AudioOption
 }
 
 export interface Limits {
@@ -42,7 +53,7 @@ export type Stage = 'queued' | 'downloading_video' | 'downloading_audio' | 'merg
 export interface JobStatus {
   job_id: string
   status: Stage
-  quality: Quality
+  quality: DownloadQuality
   progress: number | null
   speed_bytes: number | null
   eta_seconds: number | null

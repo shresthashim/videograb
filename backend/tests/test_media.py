@@ -11,7 +11,7 @@ from yt_dlp.utils import DownloadError
 from backend.app.config import Settings
 from backend.app.errors import AppError
 from backend.app.media import Source, inspect_formats
-from backend.app.media_process import extract, fetch, open_media
+from backend.app.media_process import extract, fetch, open_media, retrieve
 from backend.app.processing import Processor
 
 from .fixtures import VIDEO_ID, raw_metadata
@@ -77,9 +77,33 @@ def test_exact_quality_size_and_orientation():
     assert capped.completed_live and 1080 not in options
     capped, options = inspect_formats(raw, VIDEO_ID, Settings(max_file_bytes=34_000))
     assert capped.options[0].reason == "Over the estimated file size limit."
-    assert set(options) == {720}
+    assert set(options) == {720, "audio"}
     raw["formats"][0].update({"width": 1280, "height": 720})
     assert 1080 not in inspect_formats(raw, VIDEO_ID, Settings())[1]
+
+
+def test_audio_only_uses_the_direct_aac_stream(monkeypatch, tmp_path):
+    raw = raw_metadata()
+    metadata, options = inspect_formats(raw, VIDEO_ID, Settings())
+    assert metadata.audio_option.available
+    assert metadata.audio_option.estimated_bytes == 10000
+
+    def record(source, destination, limit, stage, base, weight):
+        assert (source.url, destination, limit, stage, base, weight) == (
+            "https://unit.googlevideo.com/audio", tmp_path / "audio.m4a", 15000, "downloading_audio", 0, 90,
+        )
+        calls.append(destination)
+
+    calls = []
+    monkeypatch.setattr("backend.app.media_process.fetch", record)
+    retrieve(options["audio"], tmp_path, 15000)
+    assert len(calls) == 1
+
+    raw["formats"][-1]["acodec"] = "opus"
+    metadata, options = inspect_formats(raw, VIDEO_ID, Settings())
+    assert not metadata.audio_option.available
+    assert "audio" not in options
+    assert 720 in options
 
 
 def test_media_redirect_revalidates_location(monkeypatch):
@@ -168,6 +192,18 @@ def test_verifier_rejects_downgraded_or_silent_output(generated_media, tmp_path,
         shutil.copyfile(generated_media / "audio.m4a", tmp_path / "audio.m4a")
     with pytest.raises(AppError) as error:
         asyncio.run(Processor(settings).merge_and_verify(tmp_path, options[1080].option, 1.5, lambda _: None))
+    assert error.value.code == "processing_failed"
+
+
+def test_audio_verification_rejects_media_with_a_video_track(generated_media, tmp_path):
+    settings = Settings()
+    metadata, options = inspect_formats(raw_metadata(), VIDEO_ID, settings)
+    processor = Processor(settings)
+    shutil.copyfile(generated_media / "1080.mp4", tmp_path / "video.mp4")
+    shutil.copyfile(generated_media / "audio.m4a", tmp_path / "audio.m4a")
+    output, _ = asyncio.run(processor.merge_and_verify(tmp_path, options[1080].option, 1.5, lambda _: None))
+    with pytest.raises(AppError) as error:
+        asyncio.run(processor.verify(output, metadata.audio_option, 1.5, lambda _: None))
     assert error.value.code == "processing_failed"
 
 

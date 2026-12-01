@@ -17,7 +17,7 @@ from pathlib import Path
 from .config import Settings
 from .errors import AppError
 from .processing import Processor
-from .schemas import JobStatus, Option, Video
+from .schemas import DownloadOption, DownloadQuality, JobStatus, Video
 from .security import JOB_ID, TOKEN
 
 TERMINAL = {"ready", "failed", "cancelled", "expired", "saved"}
@@ -87,7 +87,7 @@ class Job:
     token: str
     identifier: str
     title: str
-    option: Option
+    option: DownloadOption
     updated_at: float = field(default_factory=time.monotonic)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
@@ -181,14 +181,19 @@ class JobManager:
             self.cache.popitem(last=False)
         return video
 
-    def create(self, identifier: str, quality: int, client: str) -> Job:
+    def create(self, identifier: str, quality: DownloadQuality, client: str) -> Job:
         self.limits.take(("download", client), self.settings.downloads_per_hour, time.monotonic())
         metadata = self.metadata(identifier)
         if metadata is None:
             raise AppError("analysis_required")
-        selected = next((row for row in metadata.options if row.quality == quality and row.available), None)
-        if selected is None:
-            raise AppError("resolution_unavailable")
+        if quality == "audio":
+            selected = metadata.audio_option
+            if not selected.available:
+                raise AppError("audio_unavailable")
+        else:
+            selected = next((row for row in metadata.options if row.quality == quality and row.available), None)
+            if selected is None:
+                raise AppError("resolution_unavailable")
         if len(self.jobs) >= 1024 or (
             self.active >= self.settings.concurrent_jobs and len(self.pending) >= self.settings.waiting_jobs
         ):
@@ -219,7 +224,8 @@ class JobManager:
         try:
             if job.status.status == "cancelling":
                 raise asyncio.CancelledError
-            reserve = self.settings.max_file_bytes * 2
+            audio_only = job.option.quality == "audio"
+            reserve = self.settings.max_file_bytes if audio_only else self.settings.max_file_bytes * 2
             if (
                 reserve + sum(item.reserved for item in self.jobs.values()) > self.settings.temp_budget_bytes
                 or shutil.disk_usage(self.settings.temp_dir).free < reserve + 8_000_000
@@ -228,7 +234,7 @@ class JobManager:
                 raise AppError("storage_limit")
             job.directory = Path(tempfile.mkdtemp(prefix="job-", dir=self.settings.temp_dir))
             job.reserved = reserve
-            job.update("downloading_video")
+            job.update("downloading_audio" if audio_only else "downloading_video")
             async with asyncio.timeout(self.settings.job_timeout_seconds):
                 job.file, info = await self.processor.process(job.identifier, job.option, job.directory, report)
             job.reserved = info["bytes"]

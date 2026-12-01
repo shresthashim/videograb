@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useState } from 'react'
 export type Theme = 'light' | 'dark'
 
 const KEY = 'videograb-theme'
-const chrome: Record<Theme, string> = { dark: '#0C0D10', light: '#F7F7F8' }
+const chrome: Record<Theme, string> = { dark: '#0C0D10', light: '#FAFAFA' }
 
 function initialTheme(): Theme {
   try {

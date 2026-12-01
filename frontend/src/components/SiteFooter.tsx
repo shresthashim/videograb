@@ -27,7 +27,6 @@ export function SiteFooter() {
           <nav className="footer-nav" aria-label="Legal">
             <button type="button" onClick={() => show('privacy')}>Privacy</button>
             <button type="button" onClick={() => show('terms')}>Terms of use</button>
-            <button type="button" onClick={() => show('copyright')}>Copyright</button>
           </nav>
         </div>
       </footer>

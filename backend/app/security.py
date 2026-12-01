@@ -5,6 +5,7 @@ import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
 from .errors import AppError
+from .schemas import DownloadQuality
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{24}\Z")
@@ -88,8 +89,9 @@ def guarded_connection(address, timeout=None, source_address=None):
     raise OSError("Upstream connection failed")
 
 
-def attachment_name(title: str, quality: int) -> str:
+def attachment_name(title: str, quality: DownloadQuality) -> str:
     normalized = unicodedata.normalize("NFKC", title)
     clean = "".join(c if c.isalnum() or c in " -_." else " " for c in normalized)
     clean = " ".join(clean.split()).strip(" .")[:100].strip(" .")
-    return f"{clean or 'VideoGrab'} - {quality}p.mp4"
+    suffix = "Audio.m4a" if quality == "audio" else f"{quality}p.mp4"
+    return f"{clean or 'VideoGrab'} - {suffix}"

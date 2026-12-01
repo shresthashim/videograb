@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { bytes, duration, readableTime, validYouTubeUrl } from '../format'
 import { finished, useJobUpdates } from '../hooks/useJob'
 import { analyze, ApiError, cancelJob, createJob, getLimits, messageFor, saveFile } from '../services/api'
-import type { JobKey, JobStatus, Limits, Quality, Video } from '../types'
+import type { DownloadQuality, JobKey, JobStatus, Limits, Quality, Video } from '../types'
 import { JobProgress } from './JobProgress'
 
 const qualityName: Record<Quality, string> = { 1080: 'Full HD', 720: 'HD', 480: 'SD', 360: 'SD' }
@@ -12,6 +12,7 @@ export function Downloader() {
   const [url, setUrl] = useState('')
   const [video, setVideo] = useState<Video | null>(null)
   const [quality, setQuality] = useState<Quality | null>(null)
+  const [audioOnly, setAudioOnly] = useState(false)
   const [limits, setLimits] = useState<Limits | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -42,6 +43,8 @@ export function Downloader() {
   }, [video])
 
   const busy = analyzing || starting || saving || (!!job && (!status ? !connection : !finished(status.status)))
+  const audio = video?.audio_option
+  const selection: DownloadQuality | null = audioOnly ? (audio?.available ? 'audio' : null) : quality
 
   function nextRequest() {
     request.current?.abort()
@@ -49,16 +52,21 @@ export function Downloader() {
     return request.current.signal
   }
 
-  function clearResults() {
-    setVideo(null)
-    setQuality(null)
+  function clearDownload() {
     setJob(null)
     setStatus(null)
     setError('')
-    setErrorField(false)
-    setThumbnailFailed(false)
     setAttemptedSave(false)
     setConnection('')
+  }
+
+  function clearResults() {
+    clearDownload()
+    setVideo(null)
+    setQuality(null)
+    setAudioOnly(false)
+    setErrorField(false)
+    setThumbnailFailed(false)
   }
 
   function reset() {
@@ -108,20 +116,18 @@ export function Downloader() {
   }
 
   async function prepare() {
-    if (!video || !quality || busy) return
+    if (!video || !selection || busy) return
     const signal = nextRequest()
-    setError('')
-    setJob(null)
-    setStatus(null)
-    setAttemptedSave(false)
+    clearDownload()
     setStarting(true)
     try {
-      setJob(await createJob(video.video_id, quality, signal))
+      setJob(await createJob(video.video_id, selection, signal))
     } catch (problem) {
       if (!signal.aborted) {
         if (problem instanceof ApiError && problem.code === 'analysis_required') {
           setVideo(null)
           setQuality(null)
+          setAudioOnly(false)
           input.current?.focus()
         }
         setError(messageFor(problem))
@@ -221,46 +227,75 @@ export function Downloader() {
               <div className="media-text">
                 <h2 ref={announced} tabIndex={-1}>{video.title}</h2>
                 <p className="channel">{video.channel}</p>
-                {compatible && <p className="media-spec"><AudioLines size={15} aria-hidden="true" /> MP4 with audio</p>}
+                {(audioOnly || compatible) && (
+                  <p className="media-spec"><AudioLines size={15} aria-hidden="true" /> {audioOnly ? 'M4A audio' : 'MP4 with audio'}</p>
+                )}
               </div>
             </div>
 
             <div className="result-body">
-              <fieldset className="quality-group" disabled={busy}>
-                <legend>Video quality</legend>
-                <div className="quality-grid">
-                  {video.options.map((option) => {
-                    const checked = option.quality === quality
-                    return (
-                      <label className="quality-option" key={option.quality} data-selected={checked} data-available={option.available}>
-                        <input type="radio" name="quality" value={option.quality} disabled={!option.available}
-                          checked={checked} onChange={() => {
-                            setQuality(option.quality)
-                            setJob(null)
-                            setStatus(null)
-                            setError('')
-                          }} />
-                        <span className="radio-mark" aria-hidden="true">{checked && <Check size={11} strokeWidth={3.5} />}</span>
-                        <strong>{option.quality}p</strong>
-                        <span className="quality-name">{qualityName[option.quality]}</span>
-                        <small>{option.available
-                          ? option.estimated_bytes != null ? `~${bytes(option.estimated_bytes)}` : 'Size varies'
-                          : option.reason}</small>
-                      </label>
-                    )
-                  })}
-                </div>
-              </fieldset>
+              <label className="audio-option" data-disabled={!audio?.available || undefined}>
+                <span className="audio-option-text">
+                  <span id="audio-option-title" className="audio-option-title">Audio only</span>
+                  <small id="audio-option-note">
+                    {audio?.available
+                      ? audio.estimated_bytes == null ? 'M4A' : `M4A · ~${bytes(audio.estimated_bytes)}`
+                      : audio?.reason ?? 'Unavailable for this video.'}
+                  </small>
+                </span>
+                <input type="checkbox" className="switch" checked={audioOnly} disabled={busy || !audio?.available}
+                  aria-labelledby="audio-option-title" aria-describedby="audio-option-note"
+                  onChange={(event) => { clearDownload(); setAudioOnly(event.target.checked) }} />
+              </label>
 
-              {!compatible && <p className="notice error" role="status">No compatible MP4 quality fits this video. Try another authorized video.</p>}
-              {compatible && !job && (
-                <button type="button" className="button primary block" disabled={busy || !quality} onClick={() => void prepare()}>
+              {audioOnly && audio && (
+                <div className="audio-card">
+                  <span className="audio-card-icon"><AudioLines size={20} aria-hidden="true" /></span>
+                  <div>
+                    <strong>M4A audio</strong>
+                    <p>The audio track on its own, with no video.</p>
+                  </div>
+                  {audio.estimated_bytes != null && <span className="audio-card-size">~{bytes(audio.estimated_bytes)}</span>}
+                </div>
+              )}
+
+              {!audioOnly && (
+                <fieldset className="quality-group" disabled={busy}>
+                  <legend>Video quality</legend>
+                  <div className="quality-grid">
+                    {video.options.map((option) => {
+                      const checked = option.quality === quality
+                      return (
+                        <label className="quality-option" key={option.quality} data-selected={checked} data-available={option.available}>
+                          <input type="radio" name="quality" value={option.quality} disabled={!option.available}
+                            checked={checked} onChange={() => { clearDownload(); setQuality(option.quality) }} />
+                          <span className="radio-mark" aria-hidden="true">{checked && <Check size={11} strokeWidth={3.5} />}</span>
+                          <strong>{option.quality}p</strong>
+                          <span className="quality-name">{qualityName[option.quality]}</span>
+                          <small>{option.available
+                            ? option.estimated_bytes != null ? `~${bytes(option.estimated_bytes)}` : 'Size varies'
+                            : option.reason}</small>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </fieldset>
+              )}
+
+              {!audioOnly && !compatible && (
+                <p className="notice error" role="status">
+                  {audio?.available ? 'MP4 is unavailable for this video. Select Audio only to save an M4A.'
+                    : 'No compatible MP4 or M4A is available. Try another video.'}
+                </p>
+              )}
+              {selection && !job && (
+                <button type="button" className="button primary block" disabled={busy} onClick={() => void prepare()}>
                   {starting ? <LoaderCircle size={18} className="spin" aria-hidden="true" /> : <Download size={18} aria-hidden="true" />}
-                  {starting ? 'Preparing download…' : 'Download MP4'}
+                  {starting ? 'Preparing download…' : audioOnly ? 'Download M4A' : 'Download MP4'}
                 </button>
               )}
               {job && (
-                <JobProgress job={status} saving={saving} connection={connection} cancel={() => void cancel()}
+                <JobProgress job={status} audioOnly={audioOnly} saving={saving} connection={connection} cancel={() => void cancel()}
                   retry={() => void prepare()} save={() => void save()} reset={reset} />
               )}
               {attemptedSave && !saving && status?.status === 'ready' && !error && (
