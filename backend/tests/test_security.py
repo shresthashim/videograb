@@ -41,7 +41,7 @@ def test_dns_guard_blocks_nonpublic_resolution(monkeypatch, host):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_, **__: [(0, 0, 0, "", (host, 443))])
     with pytest.raises(AppError) as result:
         guarded_connection(("www.youtube.com", 443))
-    assert result.value.code == "upstream_blocked"
+    assert result.value.code == "upstream_destination_rejected"
 
 
 def test_socket_uses_same_validated_record(monkeypatch):
@@ -63,7 +63,7 @@ def test_extractor_and_redirect_cannot_reach_other_hosts():
     with GuardedYoutubeDL({"quiet": True, "proxy": ""}, auto_init=False) as ydl:
         with pytest.raises(AppError) as error:
             ydl.urlopen(Request("https://169.254.169.254/latest/meta-data/"))
-        assert error.value.code == "upstream_blocked"
+        assert error.value.code == "upstream_destination_rejected"
     with pytest.raises(AppError):
         GuardedRedirect().redirect_request(urllib.request.Request(VIDEO_URL), None, 302, "", Message(), "https://example.com/")
     assert upstream_url("https://a.googlevideo.com/videoplayback?x=1", media_only=True).hostname == "a.googlevideo.com"

@@ -33,7 +33,7 @@ class GuardedHTTPS(http.client.HTTPSConnection):
 
 class GuardedHTTPHandler(HTTPHandler):
     def http_open(self, req):
-        raise AppError("upstream_blocked")
+        raise AppError("upstream_destination_rejected")
 
     def https_open(self, req):
         upstream_url(req.full_url)
@@ -107,9 +107,9 @@ class QuietLogger:
 
 def classify(message: str) -> str:
     message = message.lower()
-    if any(term in message for term in ("429", "too many requests", "rate-limited")):
+    if any(term in message for term in ("http error 429", "http status 429", "too many requests", "rate-limited")):
         return "upstream_rate_limited"
-    if any(term in message for term in ("403", "not a bot", "automated", "po token", "captcha")):
+    if any(term in message for term in ("http error 403", "http status 403", "not a bot", "automated access", "po token", "captcha")):
         return "upstream_blocked"
     if any(term in message for term in ("drm", "copyright", "not available in your country", "geo-restricted")):
         return "restricted_video"
@@ -117,7 +117,7 @@ def classify(message: str) -> str:
         return "authentication_required"
     if any(term in message for term in ("live event", "live stream", "premiere")):
         return "live_video"
-    if any(term in message for term in ("unavailable", "removed", "404", "no video formats")):
+    if any(term in message for term in ("unavailable", "removed", "http error 404", "http status 404", "no video formats")):
         return "video_unavailable"
     return "upstream_error"
 

@@ -18,6 +18,7 @@ ERRORS = {
     "bandwidth_limit": (429, "This service has reached its download bandwidth limit. Try again later."),
     "storage_limit": (503, "Temporary storage is busy. Try again after existing downloads finish."),
     "upstream_blocked": (502, "YouTube denied automated access from this server. Try the official options below."),
+    "upstream_destination_rejected": (502, "VideoGrab rejected an unexpected network destination while retrieving this video."),
     "upstream_rate_limited": (502, "YouTube is limiting requests from this server. Try again later."),
     "upstream_error": (502, "YouTube could not be reached or the transfer was interrupted. Try again."),
     "processing_failed": (500, "The download could not be prepared or verified. Try another available option."),

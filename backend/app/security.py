@@ -63,7 +63,7 @@ def upstream_url(raw: str, *, media_only: bool = False):
             return url
     except (ValueError, TypeError):
         pass
-    raise AppError("upstream_blocked")
+    raise AppError("upstream_destination_rejected")
 
 
 def guarded_connection(address, timeout=None, source_address=None):
@@ -75,7 +75,7 @@ def guarded_connection(address, timeout=None, source_address=None):
         or (ip.version == 6 and (ip.sixtofour or ip.teredo))
         for record in records
     ):
-        raise AppError("upstream_blocked")
+        raise AppError("upstream_destination_rejected")
     for family, kind, protocol, _, sockaddr in records:
         sock = socket.socket(family, kind, protocol)
         try:

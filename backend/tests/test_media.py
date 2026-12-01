@@ -37,9 +37,11 @@ def test_real_extractor_interface_with_mocked_upstream(monkeypatch):
 
 @pytest.mark.parametrize(("message", "code"), [
     ("Sign in to confirm you’re not a bot", "upstream_blocked"),
+    ("HTTP Error 403: Forbidden", "upstream_blocked"),
     ("HTTP Error 429", "upstream_rate_limited"),
     ("This video is private", "authentication_required"),
     ("This video is unavailable", "video_unavailable"),
+    ("[youtube] Demo4030001: This video is unavailable", "video_unavailable"),
     ("DRM protected", "restricted_video"),
 ])
 def test_extractor_remaps_upstream_failures(monkeypatch, message, code):
@@ -51,6 +53,21 @@ def test_extractor_remaps_upstream_failures(monkeypatch, message, code):
         extract(VIDEO_ID, Settings())
     assert result.value.code == code
     assert message not in str(result.value) or message == "This video is unavailable"
+
+
+def test_worker_logs_retrieval_failure_code_without_source_details(monkeypatch, caplog):
+    processor = Processor(Settings())
+
+    async def fail(command, fallback, on_line):
+        on_line(b'{"error":"upstream_destination_rejected"}')
+        return 1, b""
+
+    monkeypatch.setattr(processor, "run", fail)
+    with pytest.raises(AppError) as result:
+        asyncio.run(processor.analyze(VIDEO_ID))
+
+    assert result.value.code == "upstream_destination_rejected"
+    assert caplog.messages == ["Video retrieval failed during analyze (upstream_destination_rejected)"]
 
 
 @pytest.mark.parametrize(("metadata", "code"), [
@@ -134,7 +151,7 @@ def test_media_redirect_revalidates_location(monkeypatch):
     monkeypatch.setattr(media_process, "GuardedHTTPS", FakeHTTPS)
     with pytest.raises(AppError) as error:
         open_media(Source("https://unit.googlevideo.com/file", "Test", None))
-    assert error.value.code == "upstream_blocked"
+    assert error.value.code == "upstream_destination_rejected"
     assert calls == ["unit.googlevideo.com"]
 
 

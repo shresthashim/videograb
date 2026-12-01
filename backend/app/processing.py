@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import signal
 import sys
@@ -8,6 +9,8 @@ from pathlib import Path
 from .config import ROOT, Settings
 from .errors import ERRORS, AppError
 from .schemas import DownloadOption, Option, Video
+
+log = logging.getLogger(__name__)
 
 
 class Processor:
@@ -63,7 +66,10 @@ class Processor:
         except (ValueError, OSError) as exc:
             raise AppError("upstream_error") from exc
         if status or video is None:
-            raise AppError(error if error in ERRORS else "upstream_error")
+            code = error if error in ERRORS else "upstream_error"
+            if code in {"upstream_blocked", "upstream_destination_rejected", "upstream_rate_limited"}:
+                log.warning("Video retrieval failed during %s (%s)", mode, code)
+            raise AppError(code)
         return video
 
     async def analyze(self, identifier: str) -> Video:
