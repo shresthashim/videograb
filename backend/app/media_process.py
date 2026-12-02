@@ -24,13 +24,17 @@ from yt_dlp.utils import DownloadError
 from .config import Settings
 from .errors import AppError, DestinationReason, DestinationRejected
 from .media import Selection, Source, inspect_formats
+from .proxy import Proxy
 from .security import canonical, guarded_connection, upstream_url
 
 
 class GuardedHTTPS(http.client.HTTPSConnection):
+    # Set once per worker process from settings; used for metadata and media alike.
+    proxy: Proxy | None = None
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._create_connection = guarded_connection
+        self._create_connection = functools.partial(guarded_connection, proxy=self.proxy)
 
 
 class GuardedHTTPHandler(HTTPHandler):
@@ -274,6 +278,7 @@ def main():
 
     identifier, *args = args
     settings = Settings()
+    GuardedHTTPS.proxy = settings.upstream_proxy
     try:
         metadata, selections = extract(identifier, settings)
         if mode == "analyze":

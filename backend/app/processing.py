@@ -6,6 +6,8 @@ import signal
 import sys
 from pathlib import Path
 
+from pydantic import SecretStr
+
 from .config import ROOT, Settings
 from .errors import ERRORS, AppError, DestinationReason
 from .schemas import DownloadOption, Option, Video
@@ -18,7 +20,10 @@ class Processor:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.environment = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT") if key in os.environ}
-        self.environment.update({f"VIDEOGRAB_{key.upper()}": str(value) for key, value in settings.model_dump().items()})
+        self.environment.update({
+            f"VIDEOGRAB_{key.upper()}": value.get_secret_value() if isinstance(value, SecretStr) else str(value)
+            for key, value in settings.model_dump().items()
+        })
 
     async def run(self, command: list[str], fallback: str, on_line=None, cwd: Path | None = None):
         child = await asyncio.create_subprocess_exec(
@@ -77,7 +82,7 @@ class Processor:
             raise AppError("upstream_error") from exc
         if status or video is None:
             code = error if error in ERRORS else "upstream_error"
-            if code in {"upstream_blocked", "upstream_destination_rejected", "upstream_rate_limited"}:
+            if code in {"upstream_blocked", "upstream_destination_rejected", "upstream_rate_limited", "upstream_proxy_failed"}:
                 detail = f", reason={reason}" if code == "upstream_destination_rejected" and reason in DestinationReason else ""
                 if detail and isinstance(redirect_host, str) and redirect_host in REDIRECT_HOST_LABELS:
                     detail += f", redirect_host={redirect_host}"

@@ -5,6 +5,7 @@ import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
 from .errors import AppError, DestinationReason, DestinationRejected
+from .proxy import Proxy, open_tunnel
 from .schemas import DownloadQuality
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
@@ -97,7 +98,7 @@ def upstream_url(raw: str, *, media_only: bool = False, redirect: bool = False):
     raise DestinationRejected(DestinationReason.UNLISTED_HOST)
 
 
-def guarded_connection(address, timeout=None, source_address=None):
+def guarded_connection(address, timeout=None, source_address=None, *, proxy: Proxy | None = None):
     host, port = address
     records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     if not records:
@@ -109,6 +110,9 @@ def guarded_connection(address, timeout=None, source_address=None):
         for record in records
     ):
         raise DestinationRejected(DestinationReason.DNS_NONPUBLIC_ADDRESS)
+    if proxy is not None:
+        # The destination passed the same checks; the proxy only changes the egress IP.
+        return open_tunnel(proxy, host, port, timeout)
     for family, kind, protocol, _, sockaddr in records:
         sock = socket.socket(family, kind, protocol)
         try:

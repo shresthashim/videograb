@@ -41,3 +41,6 @@ services:
         value: "150000000"
       - key: VIDEOGRAB_REQUEST_BODY_BYTES
         value: "4096"
+      # Secret: Render asks for the value on first deploy. Leave empty to connect directly.
+      - key: VIDEOGRAB_PROXY_URL
+        sync: false

@@ -194,6 +194,8 @@ def create_app(settings: Settings | None = None, processor: Processor | None = N
         render_url = os.getenv("RENDER_EXTERNAL_URL")
         if not settings.public_url and render_url:
             settings = Settings(public_url=render_url)
+    if proxy := settings.upstream_proxy:
+        log.warning("YouTube traffic is routed through a %s proxy", proxy.scheme)
     processor = processor or Processor(settings)
     manager = JobManager(settings, processor)
     root_file = settings.web_dir / "index.html"

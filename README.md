@@ -114,13 +114,28 @@ Open the service URL shown in Render and verify that `/api/v1/health` returns HT
 curl -fsS https://YOUR-SERVICE.onrender.com/api/v1/health
 ```
 
-Test both download modes with a short video you’re authorized to save. For a landscape 1080p MP4, FFprobe should show a 1920 × 1080 H.264 video track and an AAC audio track. An audio-only M4A should have a single AAC track.
+Test both download modes with a short video. For a landscape 1080p MP4, FFprobe should show a 1920 × 1080 H.264 video track and an AAC audio track. An audio-only M4A should have a single AAC track.
 
 ```sh
 ffprobe -v error -show_entries stream=codec_type,codec_name,width,height \
   -of json "your-video.mp4"
 ffprobe -v error -show_entries stream=codec_type,codec_name -of json "your-audio.m4a"
 ```
+
+### If YouTube blocks the server
+
+On cloud hosts such as Render, the downloader may show *“Google requires traffic verification for automated access from this server.”* YouTube has redirected the request to Google’s `/sorry` traffic check because the host’s shared datacenter IP is flagged. Code changes cannot clear this. The requests need to leave from a different IP.
+
+Set `VIDEOGRAB_PROXY_URL` to a proxy with a residential or ISP IP. Use a **sticky** session, one IP for at least a few minutes, so a download isn’t interrupted midway. All YouTube metadata and media traffic then goes through the proxy. The browser and Render’s ingress are unaffected.
+
+```sh
+VIDEOGRAB_PROXY_URL=http://USER:PASS@proxy.example.com:8080   # HTTP CONNECT
+VIDEOGRAB_PROXY_URL=socks5h://USER:PASS@proxy.example.com:1080 # SOCKS5, DNS resolved by the proxy
+```
+
+In Render, open the service, choose **Environment → Add Environment Variable**, add `VIDEOGRAB_PROXY_URL`, and save. Render redeploys the service. The log then shows `YouTube traffic is routed through a http proxy` (only the scheme is logged). If the proxy is down or rejects its credentials, the downloader says the server could not reach YouTube through its outbound proxy. Proxy traffic counts toward your proxy plan, roughly the size of each file plus a few hundred KB per analysis.
+
+Datacenter proxies and free VPN exits are usually flagged too. Keep yt-dlp current, because YouTube changes often break older versions.
 
 ### Free-tier limits
 
@@ -155,6 +170,7 @@ Copy `.env.example` to `.env` to set local overrides. Docker Compose forwards th
 | `VIDEOGRAB_WEB_DIR` | `frontend/dist` | Compiled frontend directory. |
 | `VIDEOGRAB_PUBLIC_URL` | Unset | Public HTTPS origin for canonical metadata and sitemap. Falls back to Render’s provided public URL. |
 | `VIDEOGRAB_TRUST_RENDER_INGRESS` | `false` | Trust Render’s Cloudflare client IP header and require HTTPS cookies. Enable only behind public Render ingress. |
+| `VIDEOGRAB_PROXY_URL` | Unset | Outbound proxy for all YouTube traffic: `http://`, `socks5://` or `socks5h://`, with optional `user:pass@`. Treated as a secret and never logged. See [If YouTube blocks the server](#if-youtube-blocks-the-server). |
 
 ## API
 

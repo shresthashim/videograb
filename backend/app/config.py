@@ -2,8 +2,10 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .proxy import Proxy, parse_proxy
 
 ROOT = Path(__file__).resolve().parents[2]
 Positive = Annotated[int, Field(gt=0)]
@@ -32,6 +34,18 @@ class Settings(BaseSettings):
     deno_path: str = "deno"
     public_url: str = ""
     trust_render_ingress: bool = False
+    # Outbound proxy for YouTube traffic, e.g. http://user:pass@host:port or socks5h://host:port.
+    proxy_url: SecretStr = SecretStr("")
+
+    @field_validator("proxy_url")
+    @classmethod
+    def check_proxy_url(cls, value: SecretStr) -> SecretStr:
+        parse_proxy(value.get_secret_value())
+        return value
+
+    @property
+    def upstream_proxy(self) -> Proxy | None:
+        return parse_proxy(self.proxy_url.get_secret_value())
 
     @field_validator("public_url")
     @classmethod

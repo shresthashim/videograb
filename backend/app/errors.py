@@ -27,6 +27,7 @@ ERRORS = {
     ),
     "upstream_destination_rejected": (502, "VideoGrab rejected an unexpected network destination while retrieving this video."),
     "upstream_rate_limited": (502, "YouTube is limiting requests from this server. Try again later."),
+    "upstream_proxy_failed": (502, "The server could not reach YouTube through its outbound proxy. Try again in a moment."),
     "upstream_error": (502, "YouTube could not be reached or the transfer was interrupted. Try again."),
     "processing_failed": (500, "The download could not be prepared or verified. Try another available option."),
     "processing_timeout": (504, "Processing took too long. Try a shorter video or a lower quality."),
